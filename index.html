@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Emulate Everything</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<script src="icons.js"></script>
+<script src="library.js"></script>
+</head>
+<body>
+<header class="bar">
+  <div class="logo" id="logo"></div>
+  <nav><a data-v="home">Главная</a><a data-v="library">Библиотека</a><a data-v="settings">Настройки</a></nav>
+  <span class="muted dl" style="font-size:13px" id="used"></span>
+</header>
+<main id="view"></main>
+<input id="pick" type="file" multiple hidden><input id="pickCover" type="file" accept="image/*" hidden>
+<dialog id="dlg"></dialog>
+<script>
+const $ = id => document.getElementById(id);
+$('logo').innerHTML = ic('monitor-check', 26) + '<span>Emulate Everything</span>';
+let games = [], filter = 'Все', query = '', sort = 'recent';
+
+async function refresh() {
+  games = await LIB.all();
+  const total = games.reduce((a, g) => a + itemSize(g), 0);
+  $('used').textContent = games.length ? 'Занято ' + fmtSize(total) : '';
+  render();
+}
+function view() { return location.hash.startsWith('#game/') ? 'game' : location.hash === '#library' ? 'library' : location.hash === '#settings' ? 'settings' : 'home'; }
+function render() {
+  const v = view();
+  document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.dataset.v === v));
+  document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.dataset.v === (v === 'game' ? 'library' : v)));
+  v === 'settings' ? renderSettings() : v === 'game' ? renderGame(decodeURIComponent(location.hash.slice(6))) : v === 'library' ? renderLibrary() : renderHome();
+}
+const coverURLs = {};
+function coverURL(g) { if (!g.cover) return null; const k = g.id + g.coverAt; return coverURLs[k] || (coverURLs[k] = URL.createObjectURL(g.cover)); }
+function coverStyle(g) { const u = coverURL(g); return u ? ` style="background:#ddd url('${u}') center/cover no-repeat"` : ''; }
+function cardHTML(g) {
+  return `<div class="card" data-id="${encodeURIComponent(g.id)}" tabindex="0">
+    <div class="cover"${coverStyle(g)}><em>${g.sys || '?'}</em>
+      <button class="del" title="Удалить" data-del="${encodeURIComponent(g.id)}">${ic('trash-2', 18)}</button></div>
+    <b title="${g.title}">${g.title}</b><small>${g.sys || 'Система определится при запуске'} · ${fmtSize(g.size)}</small></div>`;
+}
+function renderHome() {
+  const recent = [...games].sort((a, b) => b.played - a.played).slice(0, 6);
+  $('view').innerHTML = `<div class="home">
+    <div><h1>Emulate Everything</h1>
+      <p class="lead">Эмулятор, который запускает игры и&nbsp;программы других систем&nbsp;— от&nbsp;приставок восьмидесятых до&nbsp;DOS. Бросьте файл: он&nbsp;сам поймёт, что это.</p>
+      <div class="muted" style="font-size:14px">Бесплатно, без регистрации. Файл не&nbsp;покидает ваше устройство.</div></div>
+    <div class="drop">${ic('file-up', 44, 1.5)}<b>Перетащите файл игры сюда</b>
+      <button class="btn pri" data-pick>${ic('upload', 18)}Выбрать файл</button></div>
+    ${recent.length ? `<div><p class="label">Недавние</p><div class="recent">${recent.map(g => `<div style="width:160px;flex:none">${cardHTML(g)}</div>`).join('')}</div></div>` : ''}
+    <div><p class="label">Работает в&nbsp;браузере</p><div class="chips">${['NES','SNES','Nintendo 64','Game Boy','GBA','Mega Drive','Master System','Game Gear','32X','Sega CD','PlayStation','Atari 2600','DOS'].map(s => `<span>${s}</span>`).join('')}</div></div>
+    <div class="steps">
+      <div><div class="num">1</div><b>Бросьте файл</b><span class="muted" style="font-size:13px">Ром, образ диска или архив zip, RAR, 7z.</span></div>
+      <div><div class="num">2</div><b>Мы узнаём систему</b><span class="muted" style="font-size:13px">Сами, по&nbsp;содержимому файла.</span></div>
+      <div><div class="num">3</div><b>Пользуйтесь</b><span class="muted" style="font-size:13px">Клавиатура, геймпад или экранные кнопки.</span></div></div>
+    <div class="note"><span style="flex:1;font-weight:500;font-size:14px">Игры для Windows, PlayStation&nbsp;2 и&nbsp;PSP будут запускаться в&nbsp;приложении для Mac и&nbsp;Windows.</span><button class="btn" disabled style="opacity:.5">Приложение скоро</button></div>
+  </div>`;
+}
+function renderLibrary() {
+  if (!games.length) {
+    $('view').innerHTML = `<div class="lib" style="flex-direction:column"><div class="empty"><div class="ico">${ic('library', 48, 1.5)}</div>
+      <b style="font-size:26px">Здесь будут ваши игры</b><span class="muted">Перетащите файл игры в&nbsp;это окно&nbsp;— он&nbsp;сам добавится в&nbsp;библиотеку.</span>
+      <button class="btn pri" data-pick>${ic('upload', 18)}Выбрать файл</button></div></div>`; return;
+  }
+  const counts = {}; games.forEach(g => { const s = g.sys || 'Не определено'; counts[s] = (counts[s] || 0) + 1; });
+  if (filter !== 'Все' && !counts[filter]) filter = 'Все';
+  let list = games.filter(g => (filter === 'Все' || (g.sys || 'Не определено') === filter) && g.title.toLowerCase().includes(query.toLowerCase()));
+  list.sort(sort === 'name' ? (a, b) => a.title.localeCompare(b.title, 'ru') : sort === 'size' ? (a, b) => b.size - a.size : (a, b) => b.played - a.played);
+  const total = games.reduce((a, g) => a + itemSize(g), 0);
+  $('view').innerHTML = `<div class="lib">
+    <aside class="side"><p class="label" style="padding:0 12px">Системы</p>
+      ${[['Все', games.length], ...Object.entries(counts).sort()].map(([s, n]) => `<a data-f="${s}" class="${s === filter ? 'on' : ''}">${s}<span>${n}</span></a>`).join('')}</aside>
+    <section class="main">
+      <div class="tools"><label class="search">${ic('search', 18)}<input id="q" placeholder="Поиск по названию" value="${query}"></label>
+        <select id="sort"><option value="recent">Недавние</option><option value="name">По названию</option><option value="size">По размеру</option></select>
+        <button class="btn pri" data-pick>${ic('plus', 18)}Добавить игру</button></div>
+      <div class="grid">${list.map(cardHTML).join('') || '<span class="muted">Ничего не&nbsp;найдено</span>'}</div>
+      <div class="foot"><b style="font-size:14px">${games.length} ${plural(games.length, 'игра', 'игры', 'игр')} · занято ${fmtSize(total)}</b>
+        <span class="muted" style="flex:1;font-size:13px">Перетащите файл в&nbsp;окно, чтобы добавить</span>
+        <button class="btn dsec" id="clearAll">${ic('trash-2', 18)}Очистить библиотеку</button></div>
+    </section></div>`;
+  $('sort').value = sort;
+  $('sort').onchange = e => { sort = e.target.value; renderLibrary(); };
+  $('q').oninput = e => { query = e.target.value; const p = e.target.selectionStart; renderLibrary(); $('q').focus(); $('q').setSelectionRange(p, p); };
+  $('clearAll').onclick = () => confirmDlg('Очистить библиотеку?', `Все ${games.length} ${plural(games.length, 'игра', 'игры', 'игр')} будут удалены из&nbsp;браузера, освободится ${fmtSize(total)}.`, 'Очистить всё', async () => { await LIB.clear(); refresh(); });
+}
+function fmtDate(t) { return t ? new Date(t).toLocaleString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'; }
+function renderGame(id) {
+  const g = games.find(x => x.id === id);
+  if (!g) { location.hash = '#library'; return; }
+  const rows = [['Система', g.sys || 'Определится при первом запуске'], ['Файл', g.name], ['Размер', fmtSize(g.size)],
+    ['Сохранение', g.state ? fmtDate(g.stateAt) + ' · ' + fmtSize(g.state.byteLength) : 'нет'],
+    ['Последний запуск', g.launched ? fmtDate(g.launched) : 'ещё не запускали'], ['Добавлено', fmtDate(g.added)]];
+  const u = coverURL(g);
+  $('view').innerHTML = `<div class="detail">
+    <a class="back" href="#library">← Библиотека</a>
+    <div class="dwrap"><div class="cover big ${u ? 'has' : ''}" id="cv"${coverStyle(g)}><em>${g.sys || '?'}</em>
+        ${u ? `<div class="cvtools"><button class="btn" data-cv="pick">${ic('image-plus', 18)}Заменить</button><button class="btn" data-cv="rm">${ic('x', 18)}Убрать</button></div>`
+            : `<div class="cvadd">${ic('image-plus', 36, 1.5)}<button class="btn" data-cv="pick">Добавить обложку</button><span>или перетащите картинку сюда</span></div>`}</div>
+      <div class="dinfo"><h1>${g.title}</h1><div class="muted" style="font-size:16px">${g.sys || 'Система пока не определена'}</div>
+        <div class="acts"><button class="btn pri big" id="dPlay">${ic('play', 20)}Играть</button>${g.state ? `<button class="btn big" id="dCont">Продолжить с&nbsp;сохранения</button>` : ''}</div>
+        <hr><div class="facts">${rows.map(([a, b]) => `<span class="muted">${a}</span><b>${b}</b>`).join('')}</div>
+        <div class="acts"><button class="btn dsec" data-del="${encodeURIComponent(g.id)}">${ic('trash-2', 18)}Удалить из&nbsp;библиотеки</button></div></div></div></div>`;
+  $('dPlay').onclick = () => open(g.id);
+  if ($('dCont')) $('dCont').onclick = () => open(g.id, true);
+  const cv = $('cv');
+  const setCover = async f => { if (!f || !/^image\//.test(f.type)) { toast('Для обложки нужна картинка: PNG, JPG или WebP.'); return; }
+    try { const b = await makeCover(f); await LIB.patch(g.id, { cover: b, coverAt: Date.now() }); refresh(); } catch (e) { toast('Не&nbsp;получилось открыть эту картинку.'); } };
+  cv.onclick = async e => { const b = e.target.closest('[data-cv]'); if (!b) return;
+    if (b.dataset.cv === 'rm') { await LIB.patch(g.id, { cover: null }); refresh(); }
+    else { $('pickCover').onchange = ev => { setCover(ev.target.files[0]); ev.target.value = ''; }; $('pickCover').click(); } };
+  cv.addEventListener('dragover', e => { e.preventDefault(); e.stopPropagation(); cv.classList.add('over'); });
+  cv.addEventListener('dragleave', () => cv.classList.remove('over'));
+  cv.addEventListener('drop', e => { e.preventDefault(); e.stopPropagation(); cv.classList.remove('over'); document.body.classList.remove('over'); setCover(e.dataTransfer.files[0]); });
+}
+async function renderSettings() {
+  let est = {}; try { est = await navigator.storage.estimate(); } catch (e) {}
+  const total = games.reduce((a, g) => a + itemSize(g), 0);
+  const free = est.quota ? est.quota - (est.usage || 0) : null;
+  const pct = est.quota ? Math.max(1, Math.round(total / est.quota * 100)) : 0;
+  const keys = [['Крестовина', 'Стрелки'], ['B · A (NES, Game Boy)', 'Z · X'], ['A · B · C (Mega Drive)', 'Z · X · C'], ['X · Y · Z (Mega Drive)', 'A · S · D'], ['L · R', 'Q · E'], ['Select', 'Shift'], ['Start', 'Enter']];
+  $('view').innerHTML = `<div class="detail settings">
+    <section><h1>Управление</h1>
+      <div class="gp" id="gp">${ic('gamepad-2', 24)}<div><b id="gpName">Геймпад не&nbsp;найден</b><div class="muted" style="font-size:12px" id="gpHint">Подключите геймпад и&nbsp;нажмите на&nbsp;нём любую кнопку</div></div><span id="gpOk"></span></div>
+      <p class="label" style="margin-top:8px">Клавиатура</p>
+      <div class="facts keys">${keys.map(([a, b]) => `<span>${a}</span><b>${b.split(' · ').map(k => `<kbd>${k}</kbd>`).join(' ')}</b>`).join('')}</div>
+      <p class="muted" style="font-size:12px">Во время игры те&nbsp;же кнопки нарисованы по&nbsp;бокам экрана&nbsp;— на&nbsp;телефоне их&nbsp;можно нажимать пальцем.</p></section>
+    <section><h1>Место</h1>
+      <div class="facts"><span class="muted">Занято библиотекой</span><b>${fmtSize(total)}</b></div>
+      <div class="meter"><i style="width:${pct}%"></i></div>
+      <div class="facts"><span class="muted">Ещё можно занять</span><b>${free != null ? '≈ ' + fmtSize(free) : 'неизвестно'}</b>
+        <span class="muted">Где хранится</span><b>В&nbsp;этом браузере, на&nbsp;этом устройстве</b></div>
+      <p class="muted" style="font-size:12px">Игры не&nbsp;отправляются в&nbsp;интернет. Если очистить данные браузера, библиотека пропадёт.</p>
+      <div><button class="btn dsec" id="clearAll2" ${games.length ? '' : 'disabled style="opacity:.5"'}>${ic('trash-2', 18)}Очистить библиотеку</button></div></section></div>`;
+  if ($('clearAll2') && games.length) $('clearAll2').onclick = () => confirmDlg('Очистить библиотеку?', `Все игры, обложки и&nbsp;сохранения будут удалены, освободится ${fmtSize(total)}.`, 'Очистить всё', async () => { await LIB.clear(); refresh(); });
+  pollPad();
+}
+let padTimer;
+function pollPad() {
+  cancelAnimationFrame(padTimer);
+  const step = () => { if (view() !== 'settings' || !$('gpName')) return;
+    const p = [...(navigator.getGamepads ? navigator.getGamepads() : [])].find(Boolean);
+    if (p) { $('gpName').textContent = p.id.replace(/\(.*?\)/g, '').trim() || 'Геймпад'; const pressed = p.buttons.findIndex(b => b.pressed);
+      $('gpHint').textContent = pressed >= 0 ? 'Нажата кнопка №' + pressed : 'Нажмите любую кнопку, чтобы проверить';
+      $('gpOk').innerHTML = '<b style="color:#2e7d32;font-size:13px">✓ работает</b>'; $('gp').classList.add('ok'); }
+    padTimer = requestAnimationFrame(step); };
+  step();
+}
+function toast(t) { let d = $('toast'); if (!d) { d = document.createElement('div'); d.id = 'toast'; document.body.append(d); }
+  d.innerHTML = t; d.classList.add('on'); clearTimeout(d.tm); d.tm = setTimeout(() => d.classList.remove('on'), 5000); }
+function confirmDlg(title, text, ok, fn) {
+  const d = $('dlg');
+  d.innerHTML = `<h2>${title}</h2><p class="muted" style="margin:0">${text}</p><div class="row"><button class="btn danger" style="flex:1;min-height:48px;font-size:16px" id="dOk">${ic('trash-2', 18)}${ok}</button><button class="btn" style="min-height:48px" id="dNo">Отмена</button></div>`;
+  $('dOk').onclick = async () => { d.close(); await fn(); }; $('dNo').onclick = () => d.close(); d.showModal();
+}
+const NOT_GAME = /^(png|jpe?g|gif|webp|heic|bmp|tiff?|svg|mp4|mov|m4v|webm|avi|mkv|mp3|wav|m4a|aac|flac|ogg|pdf|txt|md|rtf|docx?|xlsx?|pptx?|key|pages|numbers|html?|dmg|pkg|app)$/i;
+async function addFiles(files) {
+  const skip = files.filter(f => NOT_GAME.test(f.name.split('.').pop()));
+  files = files.filter(f => !skip.includes(f));
+  if (skip.length) toast(`${skip.length === 1 ? '«' + skip[0].name + '»&nbsp;— это не&nbsp;игра и&nbsp;не&nbsp;программа' : 'Пропущено файлов: ' + skip.length + '&nbsp;— это не&nbsp;игры и&nbsp;не&nbsp;программы'}, в&nbsp;библиотеку не&nbsp;добавлен${skip.length === 1 ? '' : 'ы'}.`);
+  if (!files.length) return;
+  let last;
+  for (const f of files) last = await LIB.add(f);
+  if (files.length === 1 && last) { await refresh(); location.hash = '#game/' + encodeURIComponent(last.id); return; }
+  location.hash = '#library'; refresh();
+}
+function open(id, cont) { location.href = 'player.html?id=' + encodeURIComponent(id) + (cont ? '&load=1' : ''); }
+
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-pick],[data-del],[data-f],nav a,.card');
+  if (!t) return;
+  if (t.matches('[data-pick]')) $('pick').click();
+  else if (t.matches('[data-del]')) { e.stopPropagation(); const g = games.find(x => x.id === decodeURIComponent(t.dataset.del));
+    confirmDlg(`Удалить «${g.title}»?`, `Игра${g.cover || g.state ? ' вместе с&nbsp;обложкой и&nbsp;сохранением' : ''} будет удалена из&nbsp;браузера, освободится ${fmtSize(itemSize(g))}.`, 'Удалить', async () => { await LIB.remove(g.id); if (view() === 'game') location.hash = '#library'; refresh(); }); }
+  else if (t.matches('[data-f]')) { filter = t.dataset.f; renderLibrary(); }
+  else if (t.matches('nav a')) location.hash = t.dataset.v === 'home' ? '' : '#' + t.dataset.v;
+  else if (t.matches('.card')) location.hash = '#game/' + t.dataset.id;
+});
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('.card')) location.hash = '#game/' + e.target.dataset.id; });
+$('pick').onchange = e => { e.target.files.length && addFiles([...e.target.files]); e.target.value = ''; };
+['dragenter', 'dragover'].forEach(t => addEventListener(t, e => { e.preventDefault(); document.body.classList.add('over'); }));
+['dragleave', 'drop'].forEach(t => addEventListener(t, e => { e.preventDefault(); if (t === 'drop' || !e.relatedTarget) document.body.classList.remove('over'); }));
+addEventListener('drop', e => e.dataTransfer.files.length && addFiles([...e.dataTransfer.files]));
+addEventListener('hashchange', render);
+refresh();
+</script>
+</body>
+</html>

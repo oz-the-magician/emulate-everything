@@ -1,0 +1,548 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Emulate Everything — технический пробник</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<style>
+  body{margin:0;font-family:Inter,system-ui,sans-serif;background:#fff;color:#1f1f1f}
+  .wrap{max-width:820px;margin:0 auto;padding:24px 16px}
+  h1{font-size:20px;margin:0 0 4px}
+  .muted{color:#777;font-size:14px}
+  #drop{margin-top:20px;border:2px dashed #999;border-radius:14px;padding:48px 16px;text-align:center;background:#fafafa}
+  #drop.over{background:#eef}
+  button,label.btn{font:inherit;font-size:16px;font-weight:600;padding:12px 20px;min-height:44px;border-radius:10px;border:1.5px solid #1f1f1f;background:#1f1f1f;color:#fff;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;line-height:1.2}
+  button.sec{background:#fff;color:#1f1f1f}
+  #card{display:none;margin-top:20px;border:1.5px solid #ddd;border-radius:14px;padding:20px}
+  #card h2{margin:4px 0 8px;font-size:26px}
+  table{border-collapse:collapse;font-size:14px;margin:12px 0}
+  td{padding:4px 12px 4px 0;vertical-align:top}
+  td:first-child{color:#777}
+  select{font:inherit;padding:8px;border-radius:8px}
+  #stage{display:none;position:fixed;inset:0;background:#f7f7f7;flex-direction:column}
+  #gTop{height:52px;flex:none;display:flex;align-items:center;gap:14px;padding:0 16px;border-bottom:1.5px solid #d9d9d9;background:#fafafa}
+  #gTop .ttl{flex:1;min-width:0}
+  #playArea{flex:1;min-height:0;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px}
+  .side{flex:0 0 220px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:24px}
+  #center{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;height:100%}
+  #gameBox{background:#000;flex:none}
+  #game{width:100%;height:100%}
+  #gHint{font-size:13px;color:#6f6f6f;text-align:center}
+  .pb{display:flex;flex-direction:column;align-items:center;gap:4px;user-select:none;-webkit-user-select:none;touch-action:none}
+  .pb .k{width:56px;height:56px;border-radius:50%;border:2px solid #9a9a9a;background:#fff;color:#1f1f1f;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:16px;box-sizing:border-box;cursor:pointer}
+  .pb.pill .k{width:auto;min-width:72px;height:26px;border-radius:13px;padding:0 10px;font-size:11px}
+  .pb .cap{font-size:11px;color:#6f6f6f;font-weight:600;min-height:13px}
+  .pb.on .k{background:#2f6fde;border-color:#2f6fde;color:#fff}
+  .dp{display:grid;grid-template-columns:repeat(3,48px);grid-template-rows:repeat(3,48px)}
+  .dp .pb .k{width:48px;height:48px;border-radius:6px;background:#4a4a4a;border-color:#4a4a4a;color:#fff;font-size:13px}
+  .dp .pb.on .k{background:#2f6fde;border-color:#2f6fde}
+  .dp .pb .cap{display:none}
+  .row{display:flex;gap:12px}
+  .grid3{display:grid;grid-template-columns:repeat(3,56px);gap:10px 12px}
+  .grid2{display:grid;grid-template-columns:repeat(2,56px);gap:10px 12px}
+  .diam{display:grid;grid-template-columns:repeat(3,56px);gap:2px 4px;justify-items:center}
+  .ejs_virtualGamepad_parent{display:none!important}
+  @media (max-width:820px){ .side{flex-basis:150px} .pb .cap{display:none} }
+  #diag{display:none;position:fixed;left:8px;bottom:8px;z-index:99999;background:rgba(0,0,0,.75);color:#fff;font:12px ui-monospace,monospace;padding:6px 10px;border-radius:6px;white-space:pre}
+  #log{margin-top:16px;font:12px ui-monospace,monospace;color:#777;white-space:pre-wrap}
+  #dbg{position:fixed;right:8px;bottom:8px;z-index:2147483647;width:min(560px,calc(100vw - 16px));max-height:45vh;display:flex;flex-direction:column;background:#111;color:#ddd;border-radius:10px;font:12px ui-monospace,monospace;box-shadow:0 4px 20px rgba(0,0,0,.4)}
+  #dbg header{display:flex;gap:8px;align-items:center;padding:6px 8px;border-bottom:1px solid #333}
+  #dbg header b{flex:1;color:#fff}
+  #dbg header button{font:12px system-ui;min-height:28px;padding:4px 10px;border-radius:6px;border:1px solid #555;background:#222;color:#fff}
+  #dbgLog{overflow:auto;padding:6px 8px;white-space:pre-wrap;word-break:break-word}
+  #dbg.min #dbgLog{display:none}
+  .lv-warn{color:#f5c26b}.lv-err{color:#ff7b7b}.lv-ok{color:#8fe08f}
+  select{-webkit-appearance:none;appearance:none;padding-right:40px!important;background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='%231f1f1f' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 14px center!important}
+  button,label.btn,a{transition:transform .12s ease,filter .15s ease,background-color .15s ease}
+  button:hover:not(:disabled),label.btn:hover{filter:brightness(.92)}
+  button:active:not(:disabled),label.btn:active{transform:scale(.96)}
+  button:disabled{opacity:.7;cursor:default}
+  /* ---- режим приложения: окно поверх затемнения ---- */
+  body.lib{background:#fafafa}
+  body.lib #ui{position:fixed;inset:0;max-width:none;padding:16px;background:rgba(30,30,30,.45);display:flex;align-items:center;justify-content:center;z-index:10}
+  body.lib #ui>h1,body.lib #ui>.muted,body.lib #drop,body.lib #log,body.lib #anotherFile{display:none!important}
+  body.lib #card{margin:0;width:min(560px,100%);max-height:calc(100vh - 32px);overflow:auto;background:#fff;border:0;border-radius:14px;padding:28px;box-shadow:0 10px 40px rgba(0,0,0,.25)}
+  body.lib #card h2{font-size:24px}
+  body.lib #play{background:#2f6fde;border-color:#2f6fde;flex:1;min-height:48px}
+  body.lib .note{background:#f2f2f2;border-radius:10px;padding:14px!important}
+  .cancel{font-size:14px;font-weight:600;color:#6f6f6f}
+  .choice{display:flex;align-items:center;gap:14px;padding:12px 14px;border:1.5px solid #d9d9d9;border-radius:10px;background:#fff;color:#1f1f1f;cursor:pointer;text-align:left;width:100%;font-weight:600;justify-content:flex-start}
+  .choice small{display:block;font-weight:400;color:#6f6f6f;font-size:12px}
+  .choice:hover{border-color:#1f1f1f}
+  #dbg{display:none}
+  body.dbg #dbg{display:flex}
+  #gTop button{font-size:14px;min-height:38px;padding:0 14px;border-radius:8px}
+  #gTop{background:#fff}
+  .dbgBtn{background:none!important;border:0!important;color:#9a9a9a!important;font-size:12px!important;font-weight:500!important;padding:0 6px!important}
+  /* ---- телефон ---- */
+  #gTop .ib{display:inline-flex;align-items:center;gap:6px}
+  #gTop .ib svg{display:none}
+  @media (pointer:coarse), (max-width:820px){
+    #gTop{height:52px;gap:6px;padding:0 8px}
+    #gTop .ib svg{display:block}
+    #gTop .ib span{display:none}
+    #gTop button.ib{min-height:40px;min-width:40px;padding:0 9px}
+    #gTitle{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    #gSys{display:none}
+    #svc .pb .k{min-width:56px;height:30px}
+    .dbgBtn{display:none}
+    #gHint:not(.flash){display:none}
+    #playArea{padding:8px}
+  }
+  @media (pointer:coarse) and (orientation:portrait), (max-width:600px) and (orientation:portrait){
+    #playArea{flex-wrap:wrap;align-content:flex-start;justify-content:space-between;gap:16px 8px}
+    #center{order:-1;flex:0 0 100%;height:auto}
+    .side{flex:1 1 40%;gap:16px}
+  }
+  /* меню самого эмулятора прячем — всё нужное есть в нашей верхней полосе */
+  .ejs_menu_bar,.ejs_menu_button,.ejs_menu_bar_hidden,.ejs_context_menu{display:none!important}
+  body:not(.dbg) #diag{display:none!important}
+</style>
+</head>
+<body>
+<div class="wrap" id="ui">
+  <h1><a href="index.html#library" style="color:inherit;text-decoration:none">← Библиотека</a></h1>
+  <div class="muted">Файл не покидает устройство. Проверяем: распознавание и запуск.</div>
+
+  <div id="drop">
+    <p style="font-size:18px;font-weight:600;margin:0 0 12px">Перетащите сюда ром, программу DOS или zip с игрой DOS</p>
+    <label class="btn">Выбрать файл<input id="pick" type="file" hidden></label>
+  </div>
+
+  <div id="card">
+    <div class="muted" id="sysline"></div>
+    <h2 id="title"></h2>
+    <table id="facts"></table>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+      <button id="play">Играть</button>
+      <a href="#" id="otherLink" class="muted" style="font-size:14px">Я знаю, что это другое</a>
+      <select id="manual" style="display:none"></select>
+      <button class="sec" id="anotherFile" onclick="location.reload()">Другой файл</button><a class="cancel" href="index.html#library" id="cancelLink">Отмена</a><button type="button" class="dbgBtn" onclick="document.body.classList.toggle('dbg')">Журнал</button>
+    </div>
+    <label style="display:flex;gap:8px;align-items:center;margin-top:14px;font-size:15px"><input id="compat" type="checkbox" style="width:20px;height:20px"> Режим совместимости — без ускоренной графики (если есть звук, но нет картинки)</label>
+  </div>
+  <div id="log"></div>
+</div>
+<div id="stage">
+  <div id="gTop"><button id="gMenu" class="sec ib" type="button" title="В библиотеку" onclick="location.href='index.html#library'"><i data-ic="arrow-left"></i><span>В библиотеку</span></button><div class="ttl"><div id="gTitle" style="font-weight:700"></div><div id="gSys" class="muted" style="font-size:12px"></div></div><div id="gAct" class="row" style="display:none;gap:8px"><button class="sec ib" type="button" id="aPause" title="Пауза"><i data-ic="pause"></i><span>Пауза</span></button><button class="sec ib" type="button" id="aSave" title="Сохранить"><i data-ic="save"></i><span>Сохранить</span></button><button class="sec ib" type="button" id="aLoad" title="Загрузить"><i data-ic="history"></i><span>Загрузить</span></button></div><div id="svc" class="row"></div><button type="button" class="dbgBtn" onclick="document.body.classList.toggle('dbg')">Журнал</button></div>
+  <div id="playArea"><div id="padL" class="side"></div><div id="center"><div id="gameBox"><div id="game"></div></div><div id="gHint"></div></div><div id="padR" class="side"></div></div>
+</div>
+<div id="diag"></div>
+<div id="dbg"><header><b>Журнал отладки</b><button id="dbgCopy" type="button">Скопировать</button><button id="dbgMin" type="button">Свернуть</button></header><div id="dbgLog"></div></div>
+
+<script src="icons.js"></script>
+<script src="library.js"></script>
+<script>
+// ---------- журнал отладки ----------
+const T0 = performance.now();
+const DLOG = [];
+function dlog(msg, lv) {
+  if (lv === 'err') document.body.classList.add('dbg');
+  const line = '[' + ((performance.now()-T0)/1000).toFixed(2) + 's] ' + msg;
+  DLOG.push(line);
+  const el = document.getElementById('dbgLog'); if (!el) return;
+  const div = document.createElement('div'); if (lv) div.className = 'lv-' + lv; div.textContent = line; el.appendChild(div); el.scrollTop = el.scrollHeight;
+}
+['log','info','warn','error'].forEach(k => { const o = console[k].bind(console);
+  console[k] = (...a) => { o(...a); try { if (String(a[0]).includes('Failed to start game')) setTimeout(()=>{ const h=$('gHint'); if(h){ h.textContent='Игра не запустилась. Возможно, файл повреждён или выбрана не та приставка. Нажмите «Выйти» и попробуйте другую.'; h.style.color='#c0392b'; } },0); dlog('console.' + k + ': ' + a.map(x => typeof x === 'string' ? x : (x && x.message) || JSON.stringify(x)).join(' '), k==='error'?'err':k==='warn'?'warn':''); } catch(e){} }; });
+window.addEventListener('error', e => {
+  if (e.target && e.target !== window && (e.target.src || e.target.href)) dlog('НЕ ЗАГРУЗИЛСЯ ресурс: ' + (e.target.src || e.target.href), 'err');
+  else dlog('ОШИБКА: ' + e.message + ' (' + (e.filename||'') + ':' + (e.lineno||'') + ')', 'err');
+}, true);
+window.addEventListener('unhandledrejection', e => dlog('ОШИБКА (promise): ' + ((e.reason && e.reason.message) || e.reason), 'err'));
+function envReport() {
+  const c = document.createElement('canvas');
+  const gl2 = !!c.getContext('webgl2'), gl1 = !!document.createElement('canvas').getContext('webgl');
+  dlog('Браузер: ' + navigator.userAgent);
+  dlog('Экран: ' + innerWidth + '×' + innerHeight + ' · плотность ' + devicePixelRatio);
+  dlog('WebGL2: ' + (gl2?'есть':'НЕТ') + ' · WebGL1: ' + (gl1?'есть':'НЕТ') + ' · WebAssembly: ' + (typeof WebAssembly==='object'?'есть':'НЕТ'), (gl2||gl1)?'ok':'err');
+  dlog('Защищённый адрес: ' + (isSecureContext?'да':'нет') + ' · crossOriginIsolated: ' + (window.crossOriginIsolated?'да':'нет'));
+}
+
+// ---------- системы ----------
+const SYSTEMS = {
+  nes:      {name:'NES / Dendy',            engine:'ejs', core:'nes'},
+  snes:     {name:'Super Nintendo',         engine:'ejs', core:'snes'},
+  n64:      {name:'Nintendo 64',            engine:'ejs', core:'n64'},
+  gb:       {name:'Game Boy / Color',       engine:'ejs', core:'gb'},
+  gba:      {name:'Game Boy Advance',       engine:'ejs', core:'gba'},
+  md:       {name:'Sega Mega Drive',        engine:'ejs', core:'segaMD'},
+  sms:      {name:'Sega Master System',     engine:'ejs', core:'segaMS'},
+  gg:       {name:'Sega Game Gear',         engine:'ejs', core:'segaGG'},
+  s32x:     {name:'Sega 32X',               engine:'ejs', core:'sega32x'},
+  segacd:   {name:'Sega CD',                engine:'ejs', core:'segaCD', bios:'segacd'},
+  psx:      {name:'PlayStation',            engine:'ejs', core:'psx'},
+  a2600:    {name:'Atari 2600',             engine:'ejs', core:'atari2600'},
+  a7800:    {name:'Atari 7800',             engine:'ejs', core:'atari7800'},
+  lynx:     {name:'Atari Lynx',             engine:'ejs', core:'lynx'},
+  pce:      {name:'PC Engine',              engine:'ejs', core:'pce'},
+  ngp:      {name:'Neo Geo Pocket',         engine:'ejs', core:'ngp'},
+  ws:       {name:'WonderSwan',             engine:'ejs', core:'ws'},
+  coleco:   {name:'ColecoVision',           engine:'ejs', core:'coleco'},
+  dos:      {name:'DOS',                    engine:'jsdos'},
+  win16:    {name:'Windows 3.x',            engine:'none'},
+  win32:    {name:'Windows 95 и новее',     engine:'none'},
+};
+const EXT = {nes:'nes',fds:'nes',sfc:'snes',smc:'snes',n64:'n64',z64:'n64',v64:'n64',gb:'gb',gbc:'gb',gba:'gba',
+  md:'md',gen:'md',smd:'md',sms:'sms',gg:'gg','32x':'s32x',a26:'a2600',a78:'a7800',lnx:'lynx',pce:'pce',
+  ngp:'ngp',ngc:'ngp',ws:'ws',wsc:'ws',col:'coleco',cue:'psx',chd:'psx',pbp:'psx',exe:'dos',com:'dos',bat:'dos'};
+
+// ---------- утилиты ----------
+const $ = id => document.getElementById(id);
+const log = s => { $('log').textContent += s + '\n'; dlog(s); };
+const ascii = (b, off, len) => String.fromCharCode(...b.slice(off, off+len)).replace(/[^\x20-\x7e]/g,' ').replace(/\s+/g,' ').trim();
+const ext = n => (n.split('.').pop() || '').toLowerCase();
+let CRC_T; function crc32(b){ if(!CRC_T){CRC_T=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;CRC_T[n]=c>>>0;}}
+  let c=0xFFFFFFFF; for(let i=0;i<b.length;i++)c=CRC_T[(c^b[i])&0xFF]^(c>>>8); return ((c^0xFFFFFFFF)>>>0).toString(16).toUpperCase().padStart(8,'0'); }
+
+// ---------- распознавание по содержимому ----------
+function sniff(b, fname) {
+  const has = (off, str) => ascii(b, off, str.length) === str;
+  if (b[0]===0x4E&&b[1]===0x45&&b[2]===0x53&&b[3]===0x1A) return {sys:'nes', how:'служебная метка NES в начале файла'};
+  if (has(0x100,'SEGA')) { const t = ascii(b,0x150,48) || ascii(b,0x120,48);
+    return {sys: has(0x100,'SEGA 32X')?'s32x':'md', how:'надпись SEGA по адресу 0x100', title:t}; }
+  if (has(0x7FF0,'TMR SEGA') || has(0x3FF0,'TMR SEGA') || has(0x1FF0,'TMR SEGA'))
+    return {sys: ext(fname)==='gg'?'gg':'sms', how:'метка TMR SEGA'};
+  const logo=[0xCE,0xED,0x66,0x66]; if (logo.every((v,i)=>b[0x104+i]===v)) return {sys:'gb', how:'логотип Nintendo в заголовке Game Boy', title:ascii(b,0x134,16)};
+  if (b[0xB2]===0x96 && b.length>0xC0 && ext(fname)!=='gb') return {sys:'gba', how:'заголовок Game Boy Advance', title:ascii(b,0xA0,12)};
+  const n64 = (b[0]<<24|b[1]<<16|b[2]<<8|b[3])>>>0;
+  if ([0x80371240,0x37804012,0x40123780].includes(n64)) return {sys:'n64', how:'сигнатура заголовка N64', title: n64===0x80371240?ascii(b,0x20,20):''};
+  if (has(0,'SEGADISCSYSTEM') || has(0x10,'SEGADISCSYSTEM')) return {sys:'segacd', how:'метка SEGADISCSYSTEM на диске'};
+  if (has(0x8008,'PLAYSTATION') || has(0x9320,'PLAYSTATION')) return {sys:'psx', how:'метка PLAYSTATION на диске'};
+  if (has(1,'ATARI7800')) return {sys:'a7800', how:'заголовок Atari 7800'};
+  if (has(0,'LYNX')) return {sys:'lynx', how:'заголовок Lynx'};
+  for (const base of [0x7FC0, 0xFFC0, 0x81C0, 0x101C0]) { // SNES (с копирским заголовком и без)
+    if (b.length > base+0x20) { const t=ascii(b,base,21); const chk=b[base+0x1C]|b[base+0x1D]<<8, cmp=b[base+0x1E]|b[base+0x1F]<<8;
+      if (((chk ^ cmp) & 0xFFFF) === 0xFFFF && t.length>2) return {sys:'snes', how:'контрольная сумма заголовка SNES', title:t}; } }
+  if (b[0]===0x4D && b[1]===0x5A) { const pe = b[0x3C]|b[0x3D]<<8|b[0x3E]<<16|b[0x3F]<<24;
+    const sig = pe>0 && pe+2<b.length ? String.fromCharCode(b[pe],b[pe+1]) : '';
+    if (sig==='PE') return {sys:'win32', how:'программа Windows (метка PE внутри .exe)'};
+    if (sig==='NE') return {sys:'win16', how:'программа Windows 3.x (метка NE внутри .exe)'};
+    return {sys:'dos', how:'программа DOS (метка MZ без признаков Windows)'}; }
+  const e = EXT[ext(fname)]; if (e) return {sys:e, how:'только по расширению файла — не уверены'};
+  return null;
+}
+
+// ---------- обработка файла ----------
+let picked = null; // {blob, name, sys}
+async function handle(file) {
+  $('log').textContent=''; log('Файл: ' + file.name + ' · ' + Math.round(file.size/1024) + ' КБ');
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const isZip = bytes[0]===0x50&&bytes[1]===0x4B&&bytes[2]===0x03&&bytes[3]===0x04;
+  const isRar = ascii(bytes,0,4)==='Rar!';
+  const is7z  = bytes[0]===0x37&&bytes[1]===0x7A&&bytes[2]===0xBC&&bytes[3]===0xAF;
+  if (isRar || is7z) {
+    // RAR и 7z: распаковываем библиотекой libarchive.js и превращаем в zip — дальше всё как с zip
+    const kind = isRar?'RAR':'7z';
+    try {
+      dlog('Архив ' + kind + ': распаковываю…');
+      const { Archive } = await import('./engines/libarchive/libarchive.js');
+      Archive.init({ workerUrl: new URL('engines/libarchive/worker-bundle.js', location.href).href });
+      const arc = await Archive.open(file); const z = new JSZip(); let n = 0;
+      const names=[]; const tree = await arc.extractFiles();
+      // результат — вложенный объект: папки → файлы; обходим его целиком
+      (function walk(o, pre){ for (const [k,v] of Object.entries(o||{})) { if (v instanceof Blob) { const nm = pre + (v.name||k); names.push(nm + ' (' + v.size + ' Б)'); z.file(nm, v); n++; } else if (v && typeof v==='object') walk(v, pre + k + '/'); } })(tree, '');
+      dlog('Внутри: ' + names.slice(0,20).join(', '));
+      dlog('Архив ' + kind + ' распакован: файлов ' + n, 'ok');
+      const zb = await z.generateAsync({type:'blob'});
+      return handle(new File([zb], file.name.replace(/\.(rar|7z)$/i,'') + '.zip'));
+    } catch (e) { dlog('Не удалось распаковать ' + kind + ': ' + (e && e.message || e), 'err');
+      return showNote(file.name, 'Не получилось открыть архив ' + kind + '. Возможно, он защищён паролем или повреждён. Распакуйте его двойным щелчком и перетащите сюда файл игры.'); }
+  }
+  if (!isZip) return finalize(file, file.name, bytes, sniff(bytes, file.name));
+
+  const zip = await JSZip.loadAsync(bytes); const entries = Object.values(zip.files).filter(f=>!f.dir);
+  dlog('Архив zip: ' + entries.length + ' файлов: ' + entries.slice(0,30).map(f=>f.name).join(', ') + (entries.length>30?' …':''));
+  const isExe = f => /\.(exe|com|bat)$/i.test(f.name);
+  const nested = entries.filter(f => /\.(zip|rar|7z)$/i.test(f.name));
+  const maybeRom = entries.filter(f => !isExe(f) && (EXT[ext(f.name)] || /\.(bin|iso|rom|img)$/i.test(f.name)) && (!f._data || (f._data.uncompressedSize||0) < 64*1024*1024));
+  const found = [];
+  for (const f of maybeRom.slice(0,20)) { const inner = await f.async('uint8array'); const r = sniff(inner, f.name); if (r && r.sys!=='dos') found.push({f, inner, r}); }
+  dlog('В архиве узнано игр для консолей: ' + found.length + (found.length?' · '+found.map(x=>x.f.name+' → '+SYSTEMS[x.r.sys].name).join('; '):''));
+  // метки ромов: [b] — испорченная копия (убираем), [!] — проверенная (берём без вопроса)
+  if (found.length > 1) {
+    const bad = found.filter(x=>/\[b\d*\]/i.test(x.f.name));
+    if (bad.length && bad.length < found.length) { dlog('Убрал испорченные копии [b]: ' + bad.map(x=>x.f.name).join(', ')); found.splice(0, found.length, ...found.filter(x=>!bad.includes(x))); }
+    const good = found.filter(x=>/\[!\]/.test(x.f.name));
+    const base = n => n.split('/').pop().replace(/\s*[\(\[].*$/,'').replace(/\.[^.]+$/,'').trim().toLowerCase();
+    if (good.length === 1 && found.every(x=>base(x.f.name)===base(good[0].f.name))) { dlog('Беру проверенную копию [!]: ' + good[0].f.name, 'ok'); found.splice(0, found.length, good[0]); }
+  }
+  if (found.length === 1) { const x=found[0]; x.r.how += ' · файл внутри архива: ' + x.f.name; return finalize(new Blob([x.inner]), x.f.name, x.inner, x.r); }
+  if (found.length > 1) return showChoices(file.name, found);
+  // DOS-установщик: DEICE.EXE + куски архива NAME.1, NAME.2 … → склеиваем, распаковываем (LHA) и продолжаем как с готовой игрой
+  const parts = entries.filter(f=>/\.\d+$/.test(f.name)).sort((a,b)=>(+a.name.split('.').pop())-(+b.name.split('.').pop()));
+  if (entries.some(f=>/(^|\/)deice\.exe$/i.test(f.name)) && parts.length) {
+    try {
+      dlog('Похоже на DOS-установщик (DEICE + ' + parts.length + ' куска) — распаковываю сам');
+      const bufs = []; for (const f of parts) bufs.push(await f.async('uint8array'));
+      const all = new Uint8Array(bufs.reduce((a,b)=>a+b.length,0)); let o=0; for (const b of bufs) { all.set(b,o); o+=b.length; }
+      let st = -1; for (let i=0;i<all.length-5;i++){ if (all[i]===0x2D&&all[i+1]===0x6C&&all[i+2]===0x68&&all[i+4]===0x2D){ st=i-2; break; } }
+      if (st < 0) throw new Error('не нашёл архив LHA внутри кусков');
+      const { Archive } = await import('./engines/libarchive/libarchive.js');
+      Archive.init({ workerUrl: new URL('engines/libarchive/worker-bundle.js', location.href).href });
+      const arc = await Archive.open(new File([all.slice(st)], 'install.lzh')); const tree = await arc.extractFiles();
+      const z = new JSZip(); const names=[];
+      (function walk(o2, pre){ for (const [k,v] of Object.entries(o2||{})) { if (v instanceof Blob) { const nm=pre+(v.name||k); names.push(nm); z.file(nm, v); } else if (v && typeof v==='object') walk(v, pre+k+'/'); } })(tree, '');
+      dlog('Установщик распакован: ' + names.join(', '), 'ok');
+      return handle(new File([await z.generateAsync({type:'blob'})], file.name.replace(/\.zip$/i,'') + ' (распаковано).zip'));
+    } catch (e) { dlog('Не удалось распаковать DOS-установщик: ' + (e.message||e), 'err'); }
+  }
+  const exes = entries.filter(isExe);
+  if (exes.length) { const main = exes.find(f=>/\.exe$/i.test(f.name)) || exes[0]; const inner = await main.async('uint8array');
+    const r2 = /\.exe$/i.test(main.name) ? sniff(inner, main.name) : null;
+    const res = r2 && r2.sys!=='dos' ? {sys:r2.sys, how:r2.how+' · в архиве: '+main.name} : {sys:'dos', how:'в архиве программы DOS: ' + exes.slice(0,5).map(f=>f.name).join(', ')};
+    return finalize(file, file.name, bytes, res); }
+  if (nested.length) return showNote(file.name, 'Внутри этого архива лежит ещё один архив (' + nested[0].name + '). Распакуйте его и перетащите сюда то, что внутри.');
+  return finalize(file, file.name, bytes, null);
+}
+function showNote(name, text) {
+  picked = null; $('sysline').textContent = ''; $('title').textContent = name; $('facts').innerHTML = '';
+  $('play').style.display='none'; $('otherLink').style.display='none'; $('manual').style.display='none';
+  $('facts').insertAdjacentHTML('afterend', '<p class="note" style="font-size:16px;margin:4px 0 12px">' + text + '</p>');
+  $('card').style.display='block'; $('drop').style.display='none';
+}
+function showChoices(name, found) {
+  if (typeof LIB_ID !== 'undefined' && LIB_ID) return showChoicesLib(name, found);
+  showNote(name, 'В архиве несколько игр. Какую запустить?');
+  const box = document.createElement('div'); box.style.cssText='display:flex;flex-direction:column;gap:8px;margin-bottom:12px';
+  found.forEach(x => { const b=document.createElement('button'); b.className='sec'; b.type='button';
+    b.textContent = (x.r.title || x.f.name.split('/').pop()) + ' — ' + SYSTEMS[x.r.sys].name;
+    b.onclick = () => { document.querySelectorAll('.note').forEach(n=>n.remove()); box.remove(); x.r.how += ' · из архива: ' + x.f.name; finalize(new Blob([x.inner]), x.f.name, x.inner, x.r); };
+    box.appendChild(b); });
+  document.querySelector('.note').after(box);
+}
+async function showChoicesLib(name, found) {
+  // все игры из архива становятся отдельными играми библиотеки, сам архив убираем
+  const items = [];
+  for (const x of found) { const base = x.f.name.split('/').pop(); const it = await LIB.add(new File([x.inner], base)); await LIB.patch(it.id, { sys: SYSTEMS[x.r.sys].name, title: x.r.title || it.title }); items.push({ it, x }); }
+  await LIB.remove(LIB_ID);
+  showNote(name, '');
+  document.querySelectorAll('.note').forEach(n => n.remove());
+  $('sysline').innerHTML = '<b style="color:#2e7d32">Все ' + items.length + ' добавлены в библиотеку</b>';
+  $('title').textContent = 'В архиве ' + items.length + ' ' + (items.length < 5 ? 'игры' : 'игр');
+  const box = document.createElement('div'); box.style.cssText = 'display:flex;flex-direction:column;gap:8px;margin:8px 0 16px';
+  box.insertAdjacentHTML('beforeend', '<div class="muted" style="margin-bottom:4px">Во что сыграть сейчас?</div>');
+  items.forEach(({ it, x }) => { const b = document.createElement('button'); b.className = 'choice'; b.type = 'button';
+    b.innerHTML = '<span>' + (x.r.title || it.title) + '<small>' + SYSTEMS[x.r.sys].name + '</small></span>';
+    b.onclick = () => location.replace('player.html?id=' + encodeURIComponent(it.id)); box.appendChild(b); });
+  $('facts').after(box); $('cancelLink').textContent = 'Позже';
+}
+function finalize(blob, name, bytes, res) {
+  document.querySelectorAll('.note').forEach(n=>n.remove());
+  $('play').style.display=''; $('otherLink').style.display='';
+  picked = {blob, name, sys: res ? res.sys : null};
+  const title = (res && res.title) || name.split('/').pop().replace(/\.[^.]+$/,'').replace(/[_.]+/g,' ');
+  $('sysline').textContent = res ? 'Узнали: ' + SYSTEMS[res.sys].name : 'Не получилось узнать, что это за файл';
+  $('title').textContent = title;
+  $('facts').innerHTML =
+    `<tr><td>Как узнали</td><td>${res ? res.how : '—'}</td></tr>` +
+    `<tr><td>Отпечаток CRC32</td><td>${crc32(bytes)} <span class="muted">(по нему позже найдём обложку и точное название)</span></td></tr>` +
+    `<tr><td>Движок</td><td>${res && SYSTEMS[res.sys].engine==='none' ? 'пока нет — Windows запускается на этапе 3 роадмапа' : (picked.sys ? (SYSTEMS[picked.sys].engine==='jsdos' ? 'js-dos' : 'EmulatorJS (' + (SYSTEMS[picked.sys].core||'') + ')') : '—')}</td></tr>`;
+  $('manual').innerHTML = (picked.sys?'':'<option value="" selected>— выберите систему —</option>') + Object.entries(SYSTEMS).map(([k,v])=>`<option value="${k}" ${k===picked.sys?'selected':''}>${v.name}</option>`).join('');
+  if (!picked.sys) { $('play').style.display='none'; $('manual').style.display='inline-block'; $('otherLink').style.display='none'; }
+  $('manual').onchange = e => { if (!e.target.value) return; picked.sys = e.target.value; $('play').style.display = SYSTEMS[picked.sys].engine==='none' ? 'none' : ''; $('sysline').textContent = 'Выбрано вручную: ' + SYSTEMS[picked.sys].name; };
+  $('otherLink').onclick = e => { e.preventDefault(); $('manual').style.display='inline-block'; $('otherLink').style.display='none'; };
+  if (picked.sys && SYSTEMS[picked.sys].engine==='none') { $('play').style.display='none';
+    $('facts').insertAdjacentHTML('afterend', '<div class="note" style="font-size:16px;margin:4px 0 12px;padding:16px;border-radius:10px;background:#f2f2f2"><b style="font-size:20px">Это игра для&nbsp;Windows</b><p style="margin:8px 0 12px">В&nbsp;браузере Windows-игры работают медленно и&nbsp;ненадёжно. Она запустится в&nbsp;бесплатном приложении для&nbsp;Mac и&nbsp;Windows&nbsp;— оно скоро появится. Игра останется в&nbsp;библиотеке и&nbsp;будет ждать.</p><a href="index.html#library" style="font-weight:600">← Назад в&nbsp;библиотеку</a></div>'); }
+  if (res && /по расширению/.test(res.how) && ['chd','cue','iso','bin'].includes(ext(name))) {
+    picked.sys = null; $('play').style.display='none'; $('otherLink').style.display='none';
+    $('sysline').textContent = 'Это образ диска — для какой приставки?';
+    const box = document.createElement('div'); box.className='note'; box.style.cssText='display:flex;gap:8px;margin:4px 0 12px';
+    [['psx','PlayStation'],['segacd','Sega CD']].forEach(([k,l]) => { const b=document.createElement('button'); b.className='sec'; b.type='button'; b.textContent=l;
+      b.onclick=()=>{ picked.sys=k; box.remove(); $('sysline').textContent='Выбрано: '+SYSTEMS[k].name; $('play').style.display=''; dlog('Диск: выбрано ' + SYSTEMS[k].name); }; box.appendChild(b); });
+    $('facts').after(box); dlog('Образ диска .' + ext(name) + ': по содержимому систему не определить — спрашиваю');
+  }
+  $('card').style.display='block'; $('drop').style.display='none';
+}
+
+// ---------- прошивки приставок (храним в браузере, один раз) ----------
+const BIOS_INFO = { segacd: {name:'Sega CD', hint:'файл прошивки Sega CD (обычно называется bios_CD_U.bin, bios_CD_E.bin или bios_CD_J.bin)', names:['bios_CD_U.bin','bios_CD_E.bin','bios_CD_J.bin']} };
+function idb(){ return new Promise((ok,err)=>{ const r=indexedDB.open('ee-bios',1); r.onupgradeneeded=()=>r.result.createObjectStore('b'); r.onsuccess=()=>ok(r.result); r.onerror=()=>err(r.error); }); }
+async function biosGet(k){ const db=await idb(); return new Promise(ok=>{ const q=db.transaction('b').objectStore('b').get(k); q.onsuccess=()=>ok(q.result||null); q.onerror=()=>ok(null); }); }
+async function biosPut(k,v){ const db=await idb(); return new Promise(ok=>{ const t=db.transaction('b','readwrite'); t.objectStore('b').put(v,k); t.oncomplete=ok; }); }
+function askBios(k){ return new Promise(ok=>{ const info=BIOS_INFO[k];
+  document.querySelectorAll('.note').forEach(n=>n.remove());
+  const box=document.createElement('div'); box.className='note'; box.style.cssText='border:2px dashed #8a8a8a;border-radius:12px;padding:16px;margin:4px 0 12px;font-size:15px;line-height:1.45;background:#fff';
+  box.innerHTML='<b>Разовая настройка: '+info.name+'</b><br>Для этой приставки нужен '+info.hint+'. Его, как и игру, приносите вы. Перетащите файл сюда или выберите — мы запомним его, и дальше игры будут запускаться сразу.<br><input type="file" style="margin-top:10px">';
+  const take=f=>{ if(!f) return; box.remove(); ok(f); };
+  box.querySelector('input').onchange=e=>take(e.target.files[0]);
+  box.addEventListener('dragover',e=>{e.preventDefault();e.stopPropagation();}); box.addEventListener('drop',e=>{e.preventDefault();e.stopPropagation();take(e.dataTransfer.files[0]);});
+  $('facts').after(box); dlog('Нужна прошивка ' + info.name + ' — жду файл'); }); }
+
+// ---------- запуск ----------
+function loadScript(src, mod){ return new Promise((ok,err)=>{ const s=document.createElement('script'); if (mod) s.type='module'; s.src=src; s.onload=ok; s.onerror=()=>err(new Error('не загрузился ' + src)); document.body.appendChild(s); }); }
+function loadCss(href){ const l=document.createElement('link'); l.rel='stylesheet'; l.href=href; document.head.appendChild(l); }
+
+async function play() {
+  const sys = SYSTEMS[picked.sys];
+  if (sys.engine === 'none') { dlog('Не запускаю: ' + sys.name + ' — появится на этапе 3', 'warn'); return; }
+  let biosUrl = null;
+  if (sys.bios) { let b = await biosGet(sys.bios);
+    if (!b) { const f = await askBios(sys.bios); b = {name:f.name, data: new Uint8Array(await f.arrayBuffer())}; await biosPut(sys.bios, b); dlog('Прошивка сохранена: ' + f.name + ' · ' + Math.round(b.data.length/1024) + ' КБ', 'ok'); }
+    else dlog('Прошивка ' + SYSTEMS[picked.sys].name + ' уже есть: ' + b.name);
+    const bz = new JSZip(); BIOS_INFO[sys.bios].names.forEach(n=>bz.file(n, b.data)); bz.file(b.name, b.data);
+    biosUrl = URL.createObjectURL(await bz.generateAsync({type:'blob'})); }
+  let gameBlob = picked.blob;
+  if (picked.sys === 'dos' && ext(picked.name) !== 'zip') { const z = new JSZip(); z.file(picked.name, picked.blob); gameBlob = await z.generateAsync({type:'blob'}); dlog('DOS: файл упакован в zip для DOSBox Pure'); }
+  const url = URL.createObjectURL(gameBlob);
+  const compat = $('compat').checked;
+  dlog('Запуск: ' + SYSTEMS[picked.sys].name + ' · файл ' + picked.name + ' · совместимость ' + (compat?'вкл':'выкл'));
+  $('ui').style.display='none'; $('stage').style.display='flex'; const g=$('game');
+  $('gTitle').textContent = $('title').textContent; $('gSys').textContent = SYSTEMS[picked.sys].name;
+  renderPad(picked.sys); fitGame(picked.sys);
+  const diag = () => { const st=$('stage').getBoundingClientRect(); dlog('Рамка: '+Math.round(st.width)+'×'+Math.round(st.height)+' · окно игры в документе: '+(document.body.contains(g)?'да':'НЕТ')); const r=g.getBoundingClientRect(); const cs=[...g.querySelectorAll('canvas')].map(c=>{const b=c.getBoundingClientRect();return Math.round(b.width)+'×'+Math.round(b.height)+' (внутр. '+c.width+'×'+c.height+')';});
+    dlog('Проверка окна: ' + Math.round(r.width)+'×'+Math.round(r.height)+' · холстов: '+cs.length+(cs.length?' · '+cs.join(', '):''), cs.length?'':'warn');
+    $('diag').style.display='block'; $('diag').textContent='Окно игры: '+Math.round(r.width)+'×'+Math.round(r.height)+' · холстов: '+cs.length+(cs.length?' · '+cs.join(', '):'')+' · совместимость: '+(compat?'вкл':'выкл')+'\nНажмите на эту строку, чтобы скрыть'; };
+  $('diag').onclick = () => $('diag').style.display='none';
+  setTimeout(diag, 3000); setTimeout(diag, 8000);
+  try {
+    if (sys.engine === 'jsdos') {
+      // DOS: собираем «бандл» js-dos — архив с файлами игры и настройкой, какую программу запустить
+      const src = ext(picked.name)==='zip' ? await JSZip.loadAsync(await picked.blob.arrayBuffer()) : null;
+      const out = new JSZip(); let names = [];
+      if (src) { for (const f of Object.values(src.files)) if (!f.dir) { out.file(f.name, await f.async('uint8array')); names.push(f.name); } }
+      else { out.file(picked.name, picked.blob); names.push(picked.name); }
+      const exes = names.filter(n=>/\.(exe|com|bat)$/i.test(n));
+      const skip = /(setup|install|readme|deice|uninst|config|order|vendor)/i;
+      const pick = exes.filter(n=>!skip.test(n.split('/').pop())); const main = (pick.length?pick:exes)[0];
+      dlog('DOS: программы в архиве: ' + (exes.join(', ')||'нет') + ' · запускаю: ' + (main||'—'), main?'':'err');
+      const dir = main && main.includes('/') ? main.slice(0, main.lastIndexOf('/')).replace(/\//g,'\\') : '';
+      const conf = '[cpu]\ncycles=max\n[autoexec]\nmount c .\nc:\n' + (dir?'cd '+dir+'\n':'') + (main?main.split('/').pop():'') + '\n';
+      out.file('.jsdos/dosbox.conf', conf);
+      const bundle = URL.createObjectURL(await out.generateAsync({type:'blob'}));
+      if (!document.getElementById('jsdoscss')) { const l=document.createElement('link'); l.id='jsdoscss'; l.rel='stylesheet'; l.href='engines/js-dos/js-dos.css'; document.head.appendChild(l); }
+      dlog('js-dos: загружаю движок');
+      if (!window.Dos) await loadScript('engines/js-dos/js-dos.js', true);
+      dlog('js-dos загружен', 'ok');
+      window.Dos(g, { url: bundle, pathPrefix: 'engines/js-dos/emulators/', autoStart: true, kiosk: true });
+      return;
+    }
+    if (sys.engine === 'ejs') {
+      window.EJS_player = '#game'; window.EJS_core = sys.core; if (biosUrl) window.EJS_biosUrl = biosUrl;
+      // передаём файл с именем: некоторые ядра (Game Gear) узнают режим по окончанию .gg
+      window.EJS_gameUrl = (sys.core!=='psx') ? new File([gameBlob], picked.name.split('/').pop()) : url;
+      window.EJS_gameName = picked.name.replace(/\.[^.]+$/,'');
+      window.EJS_pathtodata = 'https://cdn.emulatorjs.org/stable/data/';
+      window.EJS_color = '#1f1f1f'; window.EJS_startOnLoaded = true; window.EJS_VirtualGamepadSettings = []; window.EJS_Buttons = {playPause:false,restart:false,mute:false,settings:false,fullscreen:false,saveState:false,loadState:false,screenRecord:false,gamepad:false,cheat:false,volume:false,saveSavFiles:false,loadSavFiles:false,quickSave:false,quickLoad:false,screenshot:false,cacheManager:false,exitEmulation:false,netplay:false,diskButton:false,contextMenu:false};
+      if (sys.core === 'dosbox_pure') { window.EJS_threads = true;
+        if (!window.crossOriginIsolated) dlog('DOS не запустится: сервер запущен без нужных заголовков. Остановите его и запустите командой python3 serve.py', 'err'); }
+      window.EJS_ready = () => dlog('EmulatorJS: интерфейс готов', 'ok');
+      window.EJS_onGameStart = () => { dlog('EmulatorJS: игра стартовала', 'ok'); gameStarted(); };
+      dlog('EmulatorJS: ядро ' + sys.core + ', загружаю loader.js');
+      if (compat) { window.EJS_webgl2Enabled = false; window.EJS_defaultOptions = {'webgl2Enabled':'disabled'}; }
+      await loadScript('https://cdn.emulatorjs.org/stable/data/loader.js'); dlog('loader.js загружен', 'ok');
+    }
+  } catch (e) { $('stage').style.display='none'; $('ui').style.display=''; log('Ошибка запуска: ' + e.message); dlog('Ошибка запуска: ' + (e.message || e), 'err'); $('sysline').innerHTML = '<b style="color:#c0392b">Не получилось запустить</b> — подробности в журнале'; }
+}
+
+
+// ---------- джойстики ----------
+// индексы кнопок EmulatorJS (RetroPad): 0 B,1 Y,2 Select,3 Start,4 Up,5 Down,6 Left,7 Right,8 A,9 X,10 L,11 R,12 L2,13 R2
+const NATIVE = {nes:[256,240],snes:[256,224],n64:[320,240],gb:[160,144],gba:[240,160],md:[320,224],sms:[256,192],gg:[160,144],s32x:[320,224],segacd:[320,224],psx:[320,240],a2600:[160,192],a7800:[320,240],lynx:[160,102],pce:[256,240],ngp:[160,152],ws:[224,144],coleco:[256,192],dos:[640,400]};
+const B = (label,key,idx) => ({label,key,idx});
+const DPAD = {up:B('▲','ArrowUp',4),down:B('▼','ArrowDown',5),left:B('◀','ArrowLeft',6),right:B('▶','ArrowRight',7)};
+const PADS = {
+  two:   {face:{kind:'grid2', btns:[B('B','z',0),B('A','x',8)]}, svc:[B('SELECT','Shift',2),B('START','Enter',3)]},
+  snes:  {lsh:[B('L','q',10)], rsh:[B('R','e',11)], face:{kind:'diam', btns:[B('X','s',9),B('Y','a',1),B('A','x',8),B('B','z',0)]}, svc:[B('SELECT','Shift',2),B('START','Enter',3)]},
+  gba:   {lsh:[B('L','q',10)], rsh:[B('R','e',11)], face:{kind:'grid2', btns:[B('B','z',0),B('A','x',8)]}, svc:[B('SELECT','Shift',2),B('START','Enter',3)]},
+  md:    {face:{kind:'grid3', btns:[B('X','a',10),B('Y','s',9),B('Z','d',11),B('A','z',1),B('B','x',0),B('C','c',8)]}, svc:[B('MODE','Shift',2),B('START','Enter',3)]},
+  sms:   {face:{kind:'grid2', btns:[B('1','z',0),B('2','x',8)]}, svc:[B('START','Enter',3)]},
+  psx:   {lsh:[B('L1','q',10),B('L2','1',12)], rsh:[B('R1','e',11),B('R2','3',13)], face:{kind:'diam', btns:[B('△','s',9),B('□','z',1),B('○','c',8),B('✕','x',0)]}, svc:[B('SELECT','Shift',2),B('START','Enter',3)]},
+  n64:   {lsh:[B('L','q',10)], rsh:[B('R','e',11)], face:{kind:'grid2', btns:[B('B','z',1),B('A','x',0)]}, svc:[B('Z','Shift',12),B('START','Enter',3)]},
+};
+const PAD_OF = {nes:'two',gb:'two',gg:'two',lynx:'two',ngp:'two',ws:'two',pce:'two',a7800:'two',a2600:'two',coleco:'two',snes:'snes',gba:'gba',md:'md',s32x:'md',segacd:'md',sms:'sms',psx:'psx',n64:'n64'};
+let KEYMAP = {}; const ELS = {};
+function pbHTML(b, extra){ return `<div class="pb ${extra||''}" data-idx="${b.idx}"><div class="k">${b.label}</div><div class="cap">${b.key==='Shift'?'Shift':b.key==='Enter'?'Enter':b.key.startsWith('Arrow')?'':b.key.toUpperCase()}</div></div>`; }
+function setBtn(idx, on){
+  const em = window.EJS_emulator;
+  try { em && em.gameManager && em.gameManager.simulateInput(0, idx, on?1:0); } catch(e){ dlog('Кнопка не передалась в игру: ' + e.message, 'err'); }
+  (ELS[idx]||[]).forEach(el => el.classList.toggle('on', on));
+}
+function renderPad(sysKey){
+  const pk = PAD_OF[sysKey]; const L=$('padL'), R=$('padR'), S=$('svc'); L.innerHTML=R.innerHTML=S.innerHTML='';
+  KEYMAP = {}; for (const k in ELS) delete ELS[k];
+  if (!pk) { $('gHint').textContent = sysKey==='dos' ? 'DOS: управление с клавиатуры, как на старом компьютере' : ''; return; }
+  const P = PADS[pk]; const all = [];
+  const d = DPAD; all.push(d.up,d.down,d.left,d.right);
+  const dp = `<div class="dp"><div></div>${pbHTML(d.up)}<div></div>${pbHTML(d.left)}<div></div>${pbHTML(d.right)}<div></div>${pbHTML(d.down)}<div></div></div>`;
+  L.innerHTML = (P.lsh ? `<div class="row">${P.lsh.map(b=>pbHTML(b)).join('')}</div>` : '') + dp;
+  let face;
+  if (P.face.kind==='diam') { const [t,l,r,b] = P.face.btns; face = `<div class="diam"><div></div>${pbHTML(t)}<div></div>${pbHTML(l)}<div></div>${pbHTML(r)}<div></div>${pbHTML(b)}<div></div></div>`; }
+  else face = `<div class="${P.face.kind}">${P.face.btns.map(b=>pbHTML(b)).join('')}</div>`;
+  R.innerHTML = (P.rsh ? `<div class="row">${P.rsh.map(b=>pbHTML(b)).join('')}</div>` : '') + face;
+  S.innerHTML = P.svc.map(b=>pbHTML(b,'pill')).join('');
+  all.push(...(P.lsh||[]),...(P.rsh||[]),...P.face.btns,...P.svc);
+  all.forEach(b => { KEYMAP[b.key.length===1?b.key.toLowerCase():b.key] = b.idx; });
+  document.querySelectorAll('#stage .pb').forEach(el => { const i=+el.dataset.idx; (ELS[i]=ELS[i]||[]).push(el);
+    el.addEventListener('pointerdown', e => { e.preventDefault(); el.setPointerCapture(e.pointerId); setBtn(i,true); });
+    ['pointerup','pointercancel'].forEach(t => el.addEventListener(t, () => setBtn(i,false))); });
+  const fk = P.face.btns.find(b=>b.idx===8) || P.face.btns[0];
+  $('gHint').textContent = 'Нажимайте клавиши — нужная кнопка загорится. Например, ' + fk.key.toUpperCase() + ' — это ' + fk.label + '.';
+  dlog('Джойстик: ' + pk + ' · клавиш назначено ' + Object.keys(KEYMAP).length, 'ok');
+}
+function keyName(e){ return e.key.length===1 ? e.key.toLowerCase() : e.key; }
+['keydown','keyup'].forEach(type => window.addEventListener(type, e => {
+  if ($('stage').style.display!=='flex') return;
+  const idx = KEYMAP[keyName(e)]; if (idx===undefined) return;
+  e.preventDefault(); e.stopImmediatePropagation(); if (e.repeat) return;
+  setBtn(idx, type==='keydown');
+}, true));
+function fitGame(sysKey){
+  const [w,h] = NATIVE[sysKey] || [320,240]; const c = $('center').getBoundingClientRect();
+  const portrait = innerHeight > innerWidth && getComputedStyle($('center')).order === '-1';
+  const availH = portrait ? innerHeight * 0.5 : Math.min(c.height, innerHeight - $('gTop').offsetHeight - 24);
+  let k = Math.min(c.width / w, availH / h);
+  k = k >= 2 ? Math.floor(k) : Math.max(0.5, k); // на маленьком экране — дробный масштаб, чтобы картинка была крупнее
+  $('gameBox').style.width = Math.round(w*k)+'px'; $('gameBox').style.height = Math.round(h*k)+'px';
+  dlog('Экран игры: ' + w + '×' + h + ' ×' + k + ' = ' + (w*k) + '×' + (h*k));
+}
+window.addEventListener('resize', () => { if (picked && $('stage').style.display==='flex') fitGame(picked.sys); });
+
+// ---------- события ----------
+$('pick').onchange = e => e.target.files[0] && handle(e.target.files[0]);
+const d = $('drop');
+['dragenter','dragover'].forEach(t=>d.addEventListener(t,e=>{e.preventDefault();d.classList.add('over');}));
+['dragleave','drop'].forEach(t=>d.addEventListener(t,e=>{e.preventDefault();d.classList.remove('over');}));
+d.addEventListener('drop', e => e.dataTransfer.files[0] && handle(e.dataTransfer.files[0]));
+$('play').onclick = play;
+$('dbgMin').onclick = () => { $('dbg').classList.toggle('min'); $('dbgMin').textContent = $('dbg').classList.contains('min') ? 'Развернуть' : 'Свернуть'; };
+$('dbgCopy').onclick = async () => { try { await navigator.clipboard.writeText(DLOG.join('\n')); $('dbgCopy').textContent='Скопировано'; } catch(e) { const r=document.createRange(); r.selectNodeContents($('dbgLog')); getSelection().removeAllRanges(); getSelection().addRange(r); $('dbgCopy').textContent='Выделено — Cmd+C'; } };
+
+// ---------- связь с библиотекой ----------
+const LIB_ID = new URLSearchParams(location.search).get('id');
+if (LIB_ID) document.body.classList.add('lib');
+if (LIB_ID) (async () => {
+  const it = await LIB.get(LIB_ID);
+  if (!it) { location.href = 'index.html#library'; return; }
+  document.title = it.title + ' — Emulate Everything';
+  $('ui').style.visibility = 'hidden';
+  if (new URLSearchParams(location.search).get('compat')) $('compat').checked = true;
+  await handle(new File([it.blob], it.name));
+  // система известна — сразу запускаем, без второго экрана; иначе показываем выбор системы
+  if (picked && picked.sys && $('play').style.display !== 'none') $('play').click();
+  $('ui').style.visibility = '';
+})();
+// ---------- пауза и сохранения ----------
+let paused = false;
+function lbl(b, t) { b.querySelector('span').textContent = t; b.title = t; }
+document.querySelectorAll('[data-ic]').forEach(i => i.innerHTML = ic(i.dataset.ic, 18));
+function gameStarted() {
+  if (!LIB_ID || !window.EJS_emulator) return;
+  $('gAct').style.display = 'flex';
+  if (new URLSearchParams(location.search).get('load')) setTimeout(loadState, 300);
+}
+function flash(t) { $('gHint').classList.add('flash'); $('gHint').textContent = t; clearTimeout(flash.t); flash.t = setTimeout(() => $('gHint').textContent = '', 3000); }
+async function loadState() {
+  const it = await LIB.get(LIB_ID); if (!it || !it.state) { flash('Сохранения пока нет'); return; }
+  try { EJS_emulator.gameManager.loadState(new Uint8Array(it.state)); flash('Загружено сохранение'); const b = $('aLoad'); lbl(b, '✓ Загружено'); setTimeout(() => lbl(b, 'Загрузить'), 1500); } catch (e) { flash('Не получилось загрузить'); dlog('loadState: ' + e.message, 'err'); }
+}
+$('aSave').onclick = async () => { const b = $('aSave'); b.disabled = true; lbl(b, 'Сохраняю…'); try { const st = EJS_emulator.gameManager.getState(); await LIB.patch(LIB_ID, { state: st.buffer.slice(st.byteOffset, st.byteOffset + st.byteLength), stateAt: Date.now() }); flash('Сохранено'); lbl(b, '✓ Сохранено'); } catch (e) { flash('Не получилось сохранить'); lbl(b, 'Ошибка'); dlog('getState: ' + e.message, 'err'); } setTimeout(() => { lbl(b, 'Сохранить'); b.disabled = false; }, 1500); };
+$('aLoad').onclick = loadState;
+$('aPause').onclick = () => { try { const e = EJS_emulator; paused ? e.play() : e.pause(); paused = !paused; lbl($('aPause'), paused ? 'Продолжить' : 'Пауза'); $('aPause').querySelector('i').innerHTML = ic(paused ? 'play' : 'pause', 18); } catch (er) { dlog('pause: ' + er.message, 'err'); } };
+$('play').onclick = async () => { if (LIB_ID && picked && picked.sys) await LIB.setSys(LIB_ID, SYSTEMS[picked.sys].name); play(); };
+envReport();
+</script>
+</body>
+</html>

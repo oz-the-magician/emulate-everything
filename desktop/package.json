@@ -1,0 +1,12 @@
+{
+  "name": "emulate-everything-desktop",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "sync": "rsync -a --delete --exclude .git --exclude README.md --exclude .nojekyll --exclude desktop ../ www/",
+    "build": "npm run sync && tauri build --bundles app",
+    "dev": "npm run sync && tauri dev",
+    "clean": "rm -rf src-tauri/target"
+  },
+  "devDependencies": { "@tauri-apps/cli": "^2" }
+}
