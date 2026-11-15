@@ -64,6 +64,7 @@ function renderHome() {
       <button class="btn pri" data-pick>${ic('upload', 18)}Выбрать файл</button></div>
     ${recent.length ? `<div><p class="label">Недавние</p><div class="recent">${recent.map(g => `<div style="width:160px;flex:none">${cardHTML(g)}</div>`).join('')}</div></div>` : ''}
     <div><p class="label">Работает в&nbsp;браузере</p><div class="chips">${['NES','SNES','Nintendo 64','Game Boy','GBA','Mega Drive','Master System','Game Gear','32X','Sega CD','PlayStation','Atari 2600','DOS'].map(s => `<span>${s}</span>`).join('')}</div></div>
+    <div><p class="label">${LIB.isApp ? 'Тоже в&nbsp;этом приложении' : 'В&nbsp;приложении для&nbsp;Mac и&nbsp;Windows'}</p><div class="chips">${['PSP','PlayStation 2 — скоро','Игры для Windows — скоро'].map(s => `<span>${s}</span>`).join('')}</div></div>
     <div class="steps">
       <div><div class="num">1</div><b>Бросьте файл</b><span class="muted" style="font-size:13px">Ром, образ диска или архив zip, RAR, 7z.</span></div>
       <div><div class="num">2</div><b>Мы узнаём систему</b><span class="muted" style="font-size:13px">Сами, по&nbsp;содержимому файла.</span></div>
@@ -117,7 +118,7 @@ function renderGame(id) {
         <label class="chk"><input type="checkbox" id="dCompat" ${g.compat ? 'checked' : ''}> Режим совместимости&nbsp;— если есть звук, но&nbsp;нет картинки</label>
         <hr><div class="facts">${rows.map(([a, b]) => `<span class="muted">${a}</span><b>${b}</b>`).join('')}</div>
         <div class="acts">${LIB.isApp ? `<button class="btn" id="dReveal">Показать в&nbsp;Finder</button>` : ''}<button class="btn dsec" data-del="${encodeURIComponent(g.id)}">${ic('trash-2', 18)}Удалить из&nbsp;библиотеки</button></div></div></div></div>`;
-  $('dPlay').onclick = () => open(g.id);
+  $('dPlay').onclick = () => NATIVE_ENGINE[g.sys] ? playNative(g) : /PS2|Большой образ/.test(g.sys || '') ? toast('Игры PS2 появятся следующим шагом&nbsp;— движок PS2 ещё не&nbsp;подключён.') : open(g.id);
   if ($('dCont')) $('dCont').onclick = () => open(g.id, true);
   if ($('dReveal')) $('dReveal').onclick = () => LIB.reveal(g.id);
   $('dCompat').onchange = e => LIB.patch(g.id, { compat: e.target.checked });
@@ -165,6 +166,14 @@ function pollPad() {
     padTimer = requestAnimationFrame(step); };
   step();
 }
+async function playNative(g) {
+  if (!LIB.isApp) { toast(`Игры ${g.sys} слишком тяжёлые для браузера&nbsp;— они запускаются в&nbsp;приложении Emulate Everything для Mac и&nbsp;Windows.`); return; }
+  try {
+    await window.__TAURI__.core.invoke('launch_native', { engine: NATIVE_ENGINE[g.sys], rel: g.gameFile });
+    await LIB.patch(g.id, { played: Date.now(), launched: Date.now() });
+    toast(`${g.title} открыта в&nbsp;отдельном окне. Esc&nbsp;— выйти из&nbsp;игры.`);
+  } catch (e) { toast('Не&nbsp;получилось запустить: ' + e); }
+}
 function toast(t) { let d = $('toast'); if (!d) { d = document.createElement('div'); d.id = 'toast'; document.body.append(d); }
   d.innerHTML = t; d.classList.add('on'); clearTimeout(d.tm); d.tm = setTimeout(() => d.classList.remove('on'), 5000); }
 function confirmDlg(title, text, ok, fn) {
@@ -173,13 +182,55 @@ function confirmDlg(title, text, ok, fn) {
   $('dOk').onclick = async () => { d.close(); await fn(); }; $('dNo').onclick = () => d.close(); d.showModal();
 }
 const NOT_GAME = /^(png|jpe?g|gif|webp|heic|bmp|tiff?|svg|mp4|mov|m4v|webm|avi|mkv|mp3|wav|m4a|aac|flac|ogg|pdf|txt|md|rtf|docx?|xlsx?|pptx?|key|pages|numbers|html?|dmg|pkg|app)$/i;
+function infoDialog(title, text) {
+  const d = $('dlg');
+  d.innerHTML = `<h2>${title}</h2><p class="muted" style="margin:0">${text}</p><div class="row"><button class="btn pri" style="flex:1;min-height:48px" id="dNo">Понятно</button></div>`;
+  $('dNo').onclick = () => d.close(); d.showModal();
+}
+function heavyDialog(f, h) {
+  const d = $('dlg');
+  const what = h.sys === 'PSP' ? 'игра для&nbsp;PSP' : h.sys === 'PS2 или PSP' ? 'игра для&nbsp;PS2 или&nbsp;PSP' : 'большой образ диска';
+  d.innerHTML = `<p class="muted" style="margin:0 0 6px;color:#2e7d32;font-weight:700">Узнали: ${what}</p>
+    <h2 style="overflow-wrap:anywhere">${cleanTitle(f.name)}</h2><p class="muted" style="margin:0 0 14px">${fmtSize(f.size)}</p>
+    <div class="note" style="flex-direction:column;align-items:flex-start;gap:6px"><b>Эта игра запускается в&nbsp;приложении</b>
+    <span class="muted" style="font-size:14px">${h.sys === 'PSP' ? 'PSP' : 'PS2 и&nbsp;PSP'} слишком тяжёлые для браузера. В&nbsp;бесплатном приложении Emulate Everything для&nbsp;Mac и&nbsp;Windows этот же файл откроется как есть${h.archive ? '&nbsp;— даже в&nbsp;архиве' : ''}.</span></div>
+    <div class="row"><button class="btn pri" style="flex:1;min-height:48px;opacity:.55" disabled>Приложение скоро</button><button class="btn" style="min-height:48px" id="dNo">Понятно</button></div>
+    <p class="muted" style="font-size:12px;margin:12px 0 0">В&nbsp;браузере такую игру не&nbsp;сохраняем, чтобы не&nbsp;занимать память впустую.</p>`;
+  $('dNo').onclick = () => d.close(); d.showModal();
+}
+// Desktop app: archives with disc images are unpacked into the Games folder, the archive goes to the Trash
+async function unpackInApp(item, h) {
+  if (!h.archive) return null;
+  toast('Распаковываю архив…');
+  try {
+    const r = await window.__TAURI__.core.invoke('extract_game', { rel: item.gameFile });
+    const it = await LIB.patch(item.id, { gameFile: r.rel, size: r.size, sys: r.sys || h.sys, name: r.rel.split('/').pop() });
+    toast('Готово: архив распакован.');
+    return it;
+  } catch (e) { if (/passphrase|password|encrypt/i.test(String(e))) infoDialog('Архив с&nbsp;паролем', 'Распакуйте его программой для архивов, введите пароль и&nbsp;бросьте сюда то, что внутри.'); else toast('Не&nbsp;получилось распаковать: ' + e); return null; }
+}
 async function addFiles(files) {
   const skip = files.filter(f => NOT_GAME.test(f.name.split('.').pop()));
   files = files.filter(f => !skip.includes(f));
   if (skip.length) toast(`${skip.length === 1 ? '«' + skip[0].name + '»&nbsp;— это не&nbsp;игра и&nbsp;не&nbsp;программа' : 'Пропущено файлов: ' + skip.length + '&nbsp;— это не&nbsp;игры и&nbsp;не&nbsp;программы'}, в&nbsp;библиотеку не&nbsp;добавлен${skip.length === 1 ? '' : 'ы'}.`);
   if (!files.length) return;
+  // heavy disc games (PSP / PS2): in the browser explain instead of failing; in the app unpack and keep
+  const kept = [];
+  for (const f of files) {
+    const r = await inspectFile(f);
+    if (r && r.kind === 'password') { infoDialog('Архив с&nbsp;паролем', `«${f.name}» защищён паролем, и&nbsp;мы не&nbsp;можем заглянуть внутрь. Распакуйте его программой для архивов (на&nbsp;Mac подойдёт «The Unarchiver» или Keka), введите пароль, а&nbsp;потом бросьте сюда то, что внутри&nbsp;— или пересоберите архив без пароля.`); continue; }
+    if (r && r.kind === 'unsupported') { infoDialog('Этот формат пока не&nbsp;открывается', r.msg); continue; }
+    const h = r && r.kind === 'heavy' ? r : null;
+    if (h && !LIB.isApp) { heavyDialog(f, h); continue; }
+    kept.push({ f, h });
+  }
+  if (!kept.length) return;
+  files = kept.map(x => x.f);
   let last;
-  for (const f of files) last = await LIB.add(f);
+  for (const { f, h } of kept) {
+    last = await LIB.add(f);
+    if (h && LIB.isApp) last = await unpackInApp(last, h) || last;
+  }
   if (files.length === 1 && last) { await refresh(); location.hash = '#game/' + encodeURIComponent(last.id); return; }
   location.hash = '#library'; refresh();
 }

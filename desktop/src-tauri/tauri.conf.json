@@ -84,6 +84,9 @@
         "role": "Viewer",
         "rank": "Alternate"
       }
-    ]
+    ],
+    "resources": {
+      "../engines-native/": "engines/"
+    }
   }
 }

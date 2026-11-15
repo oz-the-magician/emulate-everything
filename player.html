@@ -244,9 +244,10 @@ async function handle(file) {
   const isZip = bytes[0]===0x50&&bytes[1]===0x4B&&bytes[2]===0x03&&bytes[3]===0x04;
   const isRar = ascii(bytes,0,4)==='Rar!';
   const is7z  = bytes[0]===0x37&&bytes[1]===0x7A&&bytes[2]===0xBC&&bytes[3]===0xAF;
-  if (isRar || is7z) {
-    // RAR и 7z: распаковываем библиотекой libarchive.js и превращаем в zip — дальше всё как с zip
-    const kind = isRar?'RAR':'7z';
+  const isTarLike = /\.(tar|tgz|gz|xz|txz|bz2|tbz2|zst)$/i.test(file.name);
+  if (isRar || is7z || isTarLike) {
+    // RAR, 7z, tar/gz/xz: распаковываем библиотекой libarchive.js и превращаем в zip — дальше всё как с zip
+    const kind = isRar?'RAR':is7z?'7z':file.name.split('.').pop().toUpperCase();
     try {
       dlog('Архив ' + kind + ': распаковываю…');
       const { Archive } = await import('./engines/libarchive/libarchive.js');
@@ -258,7 +259,7 @@ async function handle(file) {
       dlog('Внутри: ' + names.slice(0,20).join(', '));
       dlog('Архив ' + kind + ' распакован: файлов ' + n, 'ok');
       const zb = await z.generateAsync({type:'blob'});
-      return handle(new File([zb], file.name.replace(/\.(rar|7z)$/i,'') + '.zip'));
+      return handle(new File([zb], file.name.replace(/(\.tar)?\.(rar|7z|tar|tgz|gz|xz|txz|bz2|tbz2|zst)$/i,'') + '.zip'));
     } catch (e) { dlog('Не удалось распаковать ' + kind + ': ' + (e && e.message || e), 'err');
       return showNote(file.name, 'Не получилось открыть архив ' + kind + '. Возможно, он защищён паролем или повреждён. Распакуйте его двойным щелчком и перетащите сюда файл игры.'); }
   }
