@@ -3,10 +3,13 @@
   "private": true,
   "version": "0.1.0",
   "scripts": {
-    "sync": "rsync -a --delete --exclude .git --exclude README.md --exclude .nojekyll --exclude desktop ../ www/",
-    "build": "npm run sync && tauri build --bundles app",
+    "sync": "rsync -a --delete --exclude .git --exclude README.md --exclude .nojekyll --exclude desktop --exclude serve.py --exclude _to_delete ../ www/ && mkdir -p www/engines/ejs && rsync -a ejs/ www/engines/ejs/",
+    "build": "npm run sync && touch src-tauri/src/main.rs && tauri build --bundles app",
     "dev": "npm run sync && tauri dev",
-    "clean": "rm -rf src-tauri/target"
+    "clean": "rm -rf src-tauri/target",
+    "fetch-engines": "bash fetch-ejs.sh"
   },
-  "devDependencies": { "@tauri-apps/cli": "^2" }
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
 }

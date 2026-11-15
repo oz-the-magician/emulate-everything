@@ -3,20 +3,87 @@
   "productName": "Emulate Everything",
   "version": "0.1.0",
   "identifier": "io.github.oz-the-magician.emulate-everything",
-  "build": { "frontendDist": "../www" },
+  "build": {
+    "frontendDist": "../www"
+  },
   "app": {
-    "windows": [{
-      "label": "main",
-      "title": "Emulate Everything",
-      "width": 1280, "height": 820, "minWidth": 820, "minHeight": 560,
-      "dragDropEnabled": false
-    }],
-    "security": { "csp": null }
+    "windows": [
+      {
+        "label": "main",
+        "title": "Emulate Everything",
+        "width": 1280,
+        "height": 820,
+        "minWidth": 820,
+        "minHeight": 560,
+        "dragDropEnabled": false
+      }
+    ],
+    "security": {
+      "csp": null,
+      "assetProtocol": {
+        "enable": true,
+        "scope": [
+          "$DOCUMENT/Emulate Everything/**"
+        ]
+      }
+    },
+    "withGlobalTauri": true
   },
   "bundle": {
     "active": true,
-    "targets": ["app"],
+    "targets": [
+      "app"
+    ],
     "category": "public.app-category.games",
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.png"]
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.png"
+    ],
+    "fileAssociations": [
+      {
+        "ext": [
+          "nes",
+          "fds",
+          "sfc",
+          "smc",
+          "n64",
+          "z64",
+          "v64",
+          "gb",
+          "gbc",
+          "gba",
+          "md",
+          "gen",
+          "smd",
+          "bin",
+          "sms",
+          "gg",
+          "32x",
+          "a26",
+          "a78",
+          "lnx",
+          "pce",
+          "ngp",
+          "ngc",
+          "ws",
+          "wsc",
+          "col",
+          "cue",
+          "chd",
+          "iso",
+          "zip",
+          "7z",
+          "rar",
+          "exe",
+          "com"
+        ],
+        "name": "Game for Emulate Everything",
+        "role": "Viewer",
+        "rank": "Alternate"
+      }
+    ]
   }
 }

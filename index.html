@@ -4,6 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Emulate Everything</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="pwa/icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Emulate">
+<meta name="theme-color" content="#ffffff">
+
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
@@ -38,7 +46,7 @@ function render() {
   v === 'settings' ? renderSettings() : v === 'game' ? renderGame(decodeURIComponent(location.hash.slice(6))) : v === 'library' ? renderLibrary() : renderHome();
 }
 const coverURLs = {};
-function coverURL(g) { if (!g.cover) return null; const k = g.id + g.coverAt; return coverURLs[k] || (coverURLs[k] = URL.createObjectURL(g.cover)); }
+function coverURL(g) { if (!coverSize(g)) return null; const k = g.id + g.coverAt; return coverURLs[k] || (coverURLs[k] = LIB.coverURL(g)); }
 function coverStyle(g) { const u = coverURL(g); return u ? ` style="background:#ddd url('${u}') center/cover no-repeat"` : ''; }
 function cardHTML(g) {
   return `<div class="card" data-id="${encodeURIComponent(g.id)}" tabindex="0">
@@ -89,14 +97,14 @@ function renderLibrary() {
   $('sort').value = sort;
   $('sort').onchange = e => { sort = e.target.value; renderLibrary(); };
   $('q').oninput = e => { query = e.target.value; const p = e.target.selectionStart; renderLibrary(); $('q').focus(); $('q').setSelectionRange(p, p); };
-  $('clearAll').onclick = () => confirmDlg('Очистить библиотеку?', `Все ${games.length} ${plural(games.length, 'игра', 'игры', 'игр')} будут удалены из&nbsp;браузера, освободится ${fmtSize(total)}.`, 'Очистить всё', async () => { await LIB.clear(); refresh(); });
+  $('clearAll').onclick = () => confirmDlg('Очистить библиотеку?', `Все ${games.length} ${plural(games.length, 'игра', 'игры', 'игр')} ${LIB.isApp ? 'переместятся в&nbsp;Корзину' : 'будут удалены из&nbsp;браузера'}, освободится ${fmtSize(total)}.`, 'Очистить всё', async () => { await LIB.clear(); refresh(); });
 }
 function fmtDate(t) { return t ? new Date(t).toLocaleString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'; }
 function renderGame(id) {
   const g = games.find(x => x.id === id);
   if (!g) { location.hash = '#library'; return; }
   const rows = [['Система', g.sys || 'Определится при первом запуске'], ['Файл', g.name], ['Размер', fmtSize(g.size)],
-    ['Сохранение', g.state ? fmtDate(g.stateAt) + ' · ' + fmtSize(g.state.byteLength) : 'нет'],
+    ['Сохранение', stateSize(g) ? fmtDate(g.stateAt) + ' · ' + fmtSize(stateSize(g)) : 'нет'],
     ['Последний запуск', g.launched ? fmtDate(g.launched) : 'ещё не запускали'], ['Добавлено', fmtDate(g.added)]];
   const u = coverURL(g);
   $('view').innerHTML = `<div class="detail">
@@ -105,11 +113,14 @@ function renderGame(id) {
         ${u ? `<div class="cvtools"><button class="btn" data-cv="pick">${ic('image-plus', 18)}Заменить</button><button class="btn" data-cv="rm">${ic('x', 18)}Убрать</button></div>`
             : `<div class="cvadd">${ic('image-plus', 36, 1.5)}<button class="btn" data-cv="pick">Добавить обложку</button><span>или перетащите картинку сюда</span></div>`}</div>
       <div class="dinfo"><h1>${g.title}</h1><div class="muted" style="font-size:16px">${g.sys || 'Система пока не определена'}</div>
-        <div class="acts"><button class="btn pri big" id="dPlay">${ic('play', 20)}Играть</button>${g.state ? `<button class="btn big" id="dCont">Продолжить с&nbsp;сохранения</button>` : ''}</div>
+        <div class="acts"><button class="btn pri big" id="dPlay">${ic('play', 20)}Играть</button>${stateSize(g) ? `<button class="btn big" id="dCont">Продолжить с&nbsp;сохранения</button>` : ''}</div>
+        <label class="chk"><input type="checkbox" id="dCompat" ${g.compat ? 'checked' : ''}> Режим совместимости&nbsp;— если есть звук, но&nbsp;нет картинки</label>
         <hr><div class="facts">${rows.map(([a, b]) => `<span class="muted">${a}</span><b>${b}</b>`).join('')}</div>
-        <div class="acts"><button class="btn dsec" data-del="${encodeURIComponent(g.id)}">${ic('trash-2', 18)}Удалить из&nbsp;библиотеки</button></div></div></div></div>`;
+        <div class="acts">${LIB.isApp ? `<button class="btn" id="dReveal">Показать в&nbsp;Finder</button>` : ''}<button class="btn dsec" data-del="${encodeURIComponent(g.id)}">${ic('trash-2', 18)}Удалить из&nbsp;библиотеки</button></div></div></div></div>`;
   $('dPlay').onclick = () => open(g.id);
   if ($('dCont')) $('dCont').onclick = () => open(g.id, true);
+  if ($('dReveal')) $('dReveal').onclick = () => LIB.reveal(g.id);
+  $('dCompat').onchange = e => LIB.patch(g.id, { compat: e.target.checked });
   const cv = $('cv');
   const setCover = async f => { if (!f || !/^image\//.test(f.type)) { toast('Для обложки нужна картинка: PNG, JPG или WebP.'); return; }
     try { const b = await makeCover(f); await LIB.patch(g.id, { cover: b, coverAt: Date.now() }); refresh(); } catch (e) { toast('Не&nbsp;получилось открыть эту картинку.'); } };
@@ -136,10 +147,11 @@ async function renderSettings() {
       <div class="facts"><span class="muted">Занято библиотекой</span><b>${fmtSize(total)}</b></div>
       <div class="meter"><i style="width:${pct}%"></i></div>
       <div class="facts"><span class="muted">Ещё можно занять</span><b>${free != null ? '≈ ' + fmtSize(free) : 'неизвестно'}</b>
-        <span class="muted">Где хранится</span><b>В&nbsp;этом браузере, на&nbsp;этом устройстве</b></div>
-      <p class="muted" style="font-size:12px">Игры не&nbsp;отправляются в&nbsp;интернет. Если очистить данные браузера, библиотека пропадёт.</p>
+        <span class="muted">Где хранится</span><b>${LIB.isApp ? 'Документы → Emulate Everything' : 'В&nbsp;этом браузере, на&nbsp;этом устройстве'}</b></div>${LIB.isApp ? '<div><button class="btn" id="revealAll">Показать в&nbsp;Finder</button></div>' : ''}
+      <p class="muted" style="font-size:12px">${LIB.isApp ? 'Это обычная папка: игры, обложки и&nbsp;сохранения лежат в&nbsp;ней файлами. Удалённое попадает в&nbsp;Корзину.' : 'Игры не&nbsp;отправляются в&nbsp;интернет. Если очистить данные браузера, библиотека пропадёт.'}</p>
       <div><button class="btn dsec" id="clearAll2" ${games.length ? '' : 'disabled style="opacity:.5"'}>${ic('trash-2', 18)}Очистить библиотеку</button></div></section></div>`;
   if ($('clearAll2') && games.length) $('clearAll2').onclick = () => confirmDlg('Очистить библиотеку?', `Все игры, обложки и&nbsp;сохранения будут удалены, освободится ${fmtSize(total)}.`, 'Очистить всё', async () => { await LIB.clear(); refresh(); });
+  if ($('revealAll')) $('revealAll').onclick = () => DISK.reveal(null);
   pollPad();
 }
 let padTimer;
@@ -171,14 +183,14 @@ async function addFiles(files) {
   if (files.length === 1 && last) { await refresh(); location.hash = '#game/' + encodeURIComponent(last.id); return; }
   location.hash = '#library'; refresh();
 }
-function open(id, cont) { location.href = 'player.html?id=' + encodeURIComponent(id) + (cont ? '&load=1' : ''); }
+function open(id, cont) { const g = games.find(x => x.id === id); location.href = 'player.html?id=' + encodeURIComponent(id) + (cont ? '&load=1' : '') + (g && g.compat ? '&compat=1' : ''); }
 
 document.addEventListener('click', e => {
   const t = e.target.closest('[data-pick],[data-del],[data-f],nav a,.card');
   if (!t) return;
   if (t.matches('[data-pick]')) $('pick').click();
   else if (t.matches('[data-del]')) { e.stopPropagation(); const g = games.find(x => x.id === decodeURIComponent(t.dataset.del));
-    confirmDlg(`Удалить «${g.title}»?`, `Игра${g.cover || g.state ? ' вместе с&nbsp;обложкой и&nbsp;сохранением' : ''} будет удалена из&nbsp;браузера, освободится ${fmtSize(itemSize(g))}.`, 'Удалить', async () => { await LIB.remove(g.id); if (view() === 'game') location.hash = '#library'; refresh(); }); }
+    confirmDlg(`Удалить «${g.title}»?`, `Игра${coverSize(g) || stateSize(g) ? ' вместе с&nbsp;обложкой и&nbsp;сохранением' : ''} ${LIB.isApp ? 'переместится в&nbsp;Корзину' : 'будет удалена из&nbsp;браузера'}, освободится ${fmtSize(itemSize(g))}.`, 'Удалить', async () => { await LIB.remove(g.id); if (view() === 'game') location.hash = '#library'; refresh(); }); }
   else if (t.matches('[data-f]')) { filter = t.dataset.f; renderLibrary(); }
   else if (t.matches('nav a')) location.hash = t.dataset.v === 'home' ? '' : '#' + t.dataset.v;
   else if (t.matches('.card')) location.hash = '#game/' + t.dataset.id;
@@ -189,6 +201,29 @@ $('pick').onchange = e => { e.target.files.length && addFiles([...e.target.files
 ['dragleave', 'drop'].forEach(t => addEventListener(t, e => { e.preventDefault(); if (t === 'drop' || !e.relatedTarget) document.body.classList.remove('over'); }));
 addEventListener('drop', e => e.dataTransfer.files.length && addFiles([...e.dataTransfer.files]));
 addEventListener('hashchange', render);
+// iPhone in Safari: suggest adding to the Home Screen (full screen, and Safari won't wipe the library)
+(function () {
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+  let seen = false; try { seen = localStorage.getItem('ee-a2hs') === '1'; } catch (e) {}
+  if (!ios || standalone || seen || LIB.isApp) return;
+  const d = document.createElement('div'); d.className = 'a2hs';
+  d.innerHTML = '<b>Установите на&nbsp;экран «Домой»</b><span>Нажмите <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline;vertical-align:-3px"><path d="M12 2v13"/><path d="m16 6-4-4-4 4"/><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/></svg> «Поделиться» внизу Safari, затем «На&nbsp;экран Домой». Игры откроются во&nbsp;весь экран, а&nbsp;библиотека не&nbsp;сотрётся.</span><button type="button" aria-label="Закрыть">✕</button>';
+  d.querySelector('button').onclick = () => { d.remove(); try { localStorage.setItem('ee-a2hs', '1'); } catch (e) {} };
+  document.body.append(d);
+})();
+// Desktop app: files opened from Finder or dropped on the Dock icon arrive here
+if (LIB.isApp) {
+  const inv = window.__TAURI__.core.invoke;
+  const pullOpened = async () => {
+    const paths = await inv('take_opened'); if (!paths.length) return;
+    const files = [];
+    for (const p of paths) { try { files.push(new File([await inv('read_external', { path: p })], p.split('/').pop())); } catch (e) { toast('Не&nbsp;получилось открыть ' + p.split('/').pop()); } }
+    if (files.length) addFiles(files);
+  };
+  pullOpened();
+  window.__TAURI__.event.listen('open-files', pullOpened);
+}
 refresh();
 </script>
 </body>

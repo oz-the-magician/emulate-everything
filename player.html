@@ -4,6 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Emulate Everything — технический пробник</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="pwa/icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Emulate">
+<meta name="theme-color" content="#ffffff">
+
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <style>
@@ -375,6 +383,8 @@ function askBios(k){ return new Promise(ok=>{ const info=BIOS_INFO[k];
 function loadScript(src, mod){ return new Promise((ok,err)=>{ const s=document.createElement('script'); if (mod) s.type='module'; s.src=src; s.onload=ok; s.onerror=()=>err(new Error('не загрузился ' + src)); document.body.appendChild(s); }); }
 function loadCss(href){ const l=document.createElement('link'); l.rel='stylesheet'; l.href=href; document.head.appendChild(l); }
 
+// in the desktop app the emulator lives inside the app (works offline); on the website it comes from the EmulatorJS CDN
+const EJS_DATA = (typeof LIB !== 'undefined' && LIB.isApp) ? 'engines/ejs/' : 'https://cdn.emulatorjs.org/stable/data/';
 async function play() {
   const sys = SYSTEMS[picked.sys];
   if (sys.engine === 'none') { dlog('Не запускаю: ' + sys.name + ' — появится на этапе 3', 'warn'); return; }
@@ -424,7 +434,7 @@ async function play() {
       // передаём файл с именем: некоторые ядра (Game Gear) узнают режим по окончанию .gg
       window.EJS_gameUrl = (sys.core!=='psx') ? new File([gameBlob], picked.name.split('/').pop()) : url;
       window.EJS_gameName = picked.name.replace(/\.[^.]+$/,'');
-      window.EJS_pathtodata = 'https://cdn.emulatorjs.org/stable/data/';
+      window.EJS_pathtodata = EJS_DATA;
       window.EJS_color = '#1f1f1f'; window.EJS_startOnLoaded = true; window.EJS_VirtualGamepadSettings = []; window.EJS_Buttons = {playPause:false,restart:false,mute:false,settings:false,fullscreen:false,saveState:false,loadState:false,screenRecord:false,gamepad:false,cheat:false,volume:false,saveSavFiles:false,loadSavFiles:false,quickSave:false,quickLoad:false,screenshot:false,cacheManager:false,exitEmulation:false,netplay:false,diskButton:false,contextMenu:false};
       if (sys.core === 'dosbox_pure') { window.EJS_threads = true;
         if (!window.crossOriginIsolated) dlog('DOS не запустится: сервер запущен без нужных заголовков. Остановите его и запустите командой python3 serve.py', 'err'); }
@@ -432,7 +442,7 @@ async function play() {
       window.EJS_onGameStart = () => { dlog('EmulatorJS: игра стартовала', 'ok'); gameStarted(); };
       dlog('EmulatorJS: ядро ' + sys.core + ', загружаю loader.js');
       if (compat) { window.EJS_webgl2Enabled = false; window.EJS_defaultOptions = {'webgl2Enabled':'disabled'}; }
-      await loadScript('https://cdn.emulatorjs.org/stable/data/loader.js'); dlog('loader.js загружен', 'ok');
+      await loadScript(EJS_DATA + 'loader.js'); dlog('loader.js загружен', 'ok');
     }
   } catch (e) { $('stage').style.display='none'; $('ui').style.display=''; log('Ошибка запуска: ' + e.message); dlog('Ошибка запуска: ' + (e.message || e), 'err'); $('sysline').innerHTML = '<b style="color:#c0392b">Не получилось запустить</b> — подробности в журнале'; }
 }

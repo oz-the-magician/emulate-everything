@@ -8,6 +8,18 @@ nav{display:flex;gap:22px;flex:1}
 nav a{font-size:14px;font-weight:500;color:var(--g3);padding:18px 2px;border-bottom:2px solid transparent;text-decoration:none;cursor:pointer}
 nav a.on{font-weight:700;color:var(--ink);border-color:var(--ink)}
 .btn{font:inherit;font-size:14px;font-weight:600;min-height:40px;padding:0 18px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;gap:8px;cursor:pointer;background:#fff;color:var(--ink);border:1.5px solid var(--ink)}
+.btn{transition:transform .12s ease,filter .15s ease,background-color .15s ease}
+.btn:hover:not(:disabled){filter:brightness(.92)}
+.btn:active:not(:disabled){transform:scale(.96)}
+.btn:focus-visible,.card:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.card .cover{transition:transform .15s ease,box-shadow .15s ease}
+.card:hover .cover{transform:translateY(-3px);box-shadow:0 8px 20px rgba(0,0,0,.12)}
+.card:active .cover{transform:scale(.98)}
+nav a{transition:color .15s}
+nav a:hover{color:var(--ink)}
+.side a:hover:not(.on){background:var(--g1)}
+.chk{display:flex;gap:8px;align-items:center;font-size:14px;color:var(--g3);cursor:pointer}
+.chk input{width:18px;height:18px}
 .btn.pri{background:var(--acc);color:#fff;border-color:var(--acc)}
 .btn.dsec{color:var(--red);border-color:var(--red)}
 .btn.danger{background:var(--red);color:#fff;border-color:var(--red)}
@@ -96,3 +108,8 @@ kbd{font:700 13px Inter,sans-serif;padding:3px 9px;border-radius:6px;border:1.5p
 .meter{height:10px;border-radius:5px;background:var(--g2);overflow:hidden}
 .meter i{display:block;height:100%;background:var(--ink)}
 @media (max-width:760px){ .settings{grid-template-columns:1fr;gap:32px} .keys{grid-template-columns:1fr 1fr} .acts .btn{flex:1} }
+
+.a2hs{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));z-index:40;background:#fff;border:1.5px solid var(--g2);border-radius:14px;box-shadow:0 8px 30px rgba(0,0,0,.15);padding:14px 44px 14px 16px;display:flex;flex-direction:column;gap:4px;font-size:14px}
+.a2hs span{color:var(--g3);font-size:13px;line-height:1.45}
+.a2hs button{position:absolute;top:8px;right:8px;width:32px;height:32px;border:0;background:none;font-size:16px;color:var(--g3);cursor:pointer}
+body{padding-top:env(safe-area-inset-top)}
