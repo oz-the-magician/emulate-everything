@@ -105,8 +105,11 @@
     .side{flex:1 1 40%;gap:16px}
   }
   /* меню самого эмулятора прячем — всё нужное есть в нашей верхней полосе */
-  .ejs_menu_bar,.ejs_menu_button,.ejs_menu_bar_hidden,.ejs_context_menu{display:none!important}
+  /* (меню эмулятора временно не прячем — на iPhone это ломало запуск) */
   body:not(.dbg) #diag{display:none!important}
+  .tapStart{position:absolute;inset:0;z-index:50;pointer-events:none;background:rgba(15,15,15,.92);display:flex;align-items:center;justify-content:center;color:#fff;text-align:center}
+  .tapStart div{display:flex;flex-direction:column;align-items:center;gap:12px}
+  .tapStart b{font-size:18px}
 </style>
 </head>
 <body>
@@ -383,6 +386,16 @@ function askBios(k){ return new Promise(ok=>{ const info=BIOS_INFO[k];
 function loadScript(src, mod){ return new Promise((ok,err)=>{ const s=document.createElement('script'); if (mod) s.type='module'; s.src=src; s.onload=ok; s.onerror=()=>err(new Error('не загрузился ' + src)); document.body.appendChild(s); }); }
 function loadCss(href){ const l=document.createElement('link'); l.rel='stylesheet'; l.href=href; document.head.appendChild(l); }
 
+// iPhone/iPad allow sound only after a touch, so the emulator waits for a tap.
+// Show our own clear hint on top; the tap goes through to the emulator, then the hint disappears.
+function tapToStart() {
+  const box = $('gameBox'); if (!box || box.querySelector('.tapStart')) return;
+  const o = document.createElement('div'); o.className = 'tapStart';
+  o.innerHTML = '<div><svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg><b>Коснитесь, чтобы начать</b></div>';
+  box.style.position = 'relative'; box.appendChild(o);
+  const done = () => { o.remove(); box.removeEventListener('pointerdown', done, true); };
+  box.addEventListener('pointerdown', done, true);
+}
 // in the desktop app the emulator lives inside the app (works offline); on the website it comes from the EmulatorJS CDN
 const EJS_DATA = (typeof LIB !== 'undefined' && LIB.isApp) ? 'engines/ejs/' : 'https://cdn.emulatorjs.org/stable/data/';
 async function play() {
@@ -435,7 +448,7 @@ async function play() {
       window.EJS_gameUrl = (sys.core!=='psx') ? new File([gameBlob], picked.name.split('/').pop()) : url;
       window.EJS_gameName = picked.name.replace(/\.[^.]+$/,'');
       window.EJS_pathtodata = EJS_DATA;
-      window.EJS_color = '#1f1f1f'; window.EJS_startOnLoaded = true; window.EJS_VirtualGamepadSettings = []; window.EJS_Buttons = {playPause:false,restart:false,mute:false,settings:false,fullscreen:false,saveState:false,loadState:false,screenRecord:false,gamepad:false,cheat:false,volume:false,saveSavFiles:false,loadSavFiles:false,quickSave:false,quickLoad:false,screenshot:false,cacheManager:false,exitEmulation:false,netplay:false,diskButton:false,contextMenu:false};
+      window.EJS_color = '#1f1f1f'; window.EJS_startOnLoaded = true; window.EJS_VirtualGamepadSettings = [];
       if (sys.core === 'dosbox_pure') { window.EJS_threads = true;
         if (!window.crossOriginIsolated) dlog('DOS не запустится: сервер запущен без нужных заголовков. Остановите его и запустите командой python3 serve.py', 'err'); }
       window.EJS_ready = () => dlog('EmulatorJS: интерфейс готов', 'ok');
@@ -443,6 +456,7 @@ async function play() {
       dlog('EmulatorJS: ядро ' + sys.core + ', загружаю loader.js');
       if (compat) { window.EJS_webgl2Enabled = false; window.EJS_defaultOptions = {'webgl2Enabled':'disabled'}; }
       await loadScript(EJS_DATA + 'loader.js'); dlog('loader.js загружен', 'ok');
+      if (matchMedia('(pointer:coarse)').matches) tapToStart();
     }
   } catch (e) { $('stage').style.display='none'; $('ui').style.display=''; log('Ошибка запуска: ' + e.message); dlog('Ошибка запуска: ' + (e.message || e), 'err'); $('sysline').innerHTML = '<b style="color:#c0392b">Не получилось запустить</b> — подробности в журнале'; }
 }

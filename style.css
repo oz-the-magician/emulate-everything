@@ -113,3 +113,9 @@ kbd{font:700 13px Inter,sans-serif;padding:3px 9px;border-radius:6px;border:1.5p
 .a2hs span{color:var(--g3);font-size:13px;line-height:1.45}
 .a2hs button{position:absolute;top:8px;right:8px;width:32px;height:32px;border:0;background:none;font-size:16px;color:var(--g3);cursor:pointer}
 body{padding-top:env(safe-area-inset-top)}
+/* карточка: обложка фиксированной ширины, по высоте тянется ровно до низа правой колонки (до кнопок) */
+@media (min-width:761px){
+  .dwrap{align-items:stretch}
+  .cover.big{width:380px;flex:none;aspect-ratio:auto;align-self:stretch;min-height:380px}
+  .dinfo{max-width:620px}
+}
