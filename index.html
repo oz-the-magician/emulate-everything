@@ -38,12 +38,12 @@ async function refresh() {
   $('used').textContent = games.length ? 'Занято ' + fmtSize(total) : '';
   render();
 }
-function view() { return location.hash.startsWith('#game/') ? 'game' : location.hash === '#library' ? 'library' : location.hash === '#settings' ? 'settings' : 'home'; }
+function view() { return location.hash.startsWith('#launch/') ? 'launch' : location.hash.startsWith('#game/') ? 'game' : location.hash === '#library' ? 'library' : location.hash === '#settings' ? 'settings' : 'home'; }
 function render() {
   const v = view();
   document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.dataset.v === v));
-  document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.dataset.v === (v === 'game' ? 'library' : v)));
-  v === 'settings' ? renderSettings() : v === 'game' ? renderGame(decodeURIComponent(location.hash.slice(6))) : v === 'library' ? renderLibrary() : renderHome();
+  document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.dataset.v === (v === 'game' || v === 'launch' ? 'library' : v)));
+  v === 'launch' ? renderLaunch(decodeURIComponent(location.hash.slice(8))) : v === 'settings' ? renderSettings() : v === 'game' ? renderGame(decodeURIComponent(location.hash.slice(6))) : v === 'library' ? renderLibrary() : renderHome();
 }
 const coverURLs = {};
 function coverURL(g) { if (!coverSize(g)) return null; const k = g.id + g.coverAt; return coverURLs[k] || (coverURLs[k] = LIB.coverURL(g)); }
@@ -118,7 +118,7 @@ function renderGame(id) {
         <label class="chk"><input type="checkbox" id="dCompat" ${g.compat ? 'checked' : ''}> Режим совместимости&nbsp;— если есть звук, но&nbsp;нет картинки</label>
         <hr><div class="facts">${rows.map(([a, b]) => `<span class="muted">${a}</span><b>${b}</b>`).join('')}</div>
         <div class="acts">${LIB.isApp ? `<button class="btn" id="dReveal">Показать в&nbsp;Finder</button>` : ''}<button class="btn dsec" data-del="${encodeURIComponent(g.id)}">${ic('trash-2', 18)}Удалить из&nbsp;библиотеки</button></div></div></div></div>`;
-  $('dPlay').onclick = () => NATIVE_ENGINE[g.sys] ? playNative(g) : /PS2|Большой образ/.test(g.sys || '') ? toast('Игры PS2 появятся следующим шагом&nbsp;— движок PS2 ещё не&nbsp;подключён.') : open(g.id);
+  $('dPlay').onclick = () => NATIVE_ENGINE[g.sys] ? (LIB.isApp ? location.hash = '#launch/' + encodeURIComponent(g.id) : playNative(g)) : /PS2|Большой образ/.test(g.sys || '') ? toast('Игры PS2 появятся следующим шагом&nbsp;— движок PS2 ещё не&nbsp;подключён.') : open(g.id);
   if ($('dCont')) $('dCont').onclick = () => open(g.id, true);
   if ($('dReveal')) $('dReveal').onclick = () => LIB.reveal(g.id);
   $('dCompat').onchange = e => LIB.patch(g.id, { compat: e.target.checked });
@@ -166,12 +166,48 @@ function pollPad() {
     padTimer = requestAnimationFrame(step); };
   step();
 }
+// Controls of native engines, as the engine has them by default (PPSSPP standard keys)
+const NATIVE_KEYS = {
+  PSP: { pad: [['Стик (ходьба)', ['↑', '↓', '←', '→']], ['Крестовина', ['I', 'K', 'J', 'L']]],
+         face: [['×', 'Z'], ['○', 'X'], ['□', 'A'], ['△', 'S']],
+         rest: [['L', 'Q'], ['R', 'W'], ['Start', 'Пробел'], ['Select', 'V'], ['Ускорить', 'Tab']] }
+};
+function renderLaunch(id) {
+  const g = games.find(x => x.id === id);
+  if (!g) { location.hash = '#library'; return; }
+  const k = NATIVE_KEYS[g.sys] || NATIVE_KEYS.PSP, kb = a => a.map(x => `<kbd>${x}</kbd>`).join(' ');
+  $('view').innerHTML = `<div class="detail">
+    <a class="back" href="#game/${encodeURIComponent(g.id)}">← ${g.title}</a>
+    <div class="dwrap"><div class="cover big"${coverStyle(g)}><em>${g.sys}</em></div>
+      <div class="dinfo"><h1>${g.title}</h1><div class="muted" style="font-size:16px">${g.sys} · игра откроется на&nbsp;весь экран</div>
+        <div class="ctrl">
+          <div><p class="label">Клавиатура</p>
+            ${k.pad.map(([a, b]) => `<div class="krow"><span>${a}</span><b>${kb(b)}</b></div>`).join('')}
+            <div class="face">${k.face.map(([s, key]) => `<div class="fb"><i>${s}</i><kbd>${key}</kbd></div>`).join('')}</div>
+            ${k.rest.map(([a, b]) => `<div class="krow"><span>${a}</span><b>${kb([b])}</b></div>`).join('')}</div>
+          <div class="gpnote">${ic('gamepad-2', 22)}<span>Геймпад подключится сам&nbsp;— просто нажмите на&nbsp;нём кнопку в&nbsp;игре.</span></div>
+        </div>
+        <div class="acts"><button class="btn pri big" id="goNative">${ic('play', 20)}Начать</button></div>
+        <p class="muted" style="margin:0;font-size:14px" id="nState"><kbd>Esc</kbd> — пауза · <kbd>⌘</kbd> <kbd>Q</kbd> — выйти из&nbsp;игры и&nbsp;вернуться сюда</p>
+      </div></div></div>`;
+  $('goNative').onclick = async () => {
+    $('goNative').disabled = true;
+    try {
+      const legend = [...k.pad.map(([a, b]) => a + '=' + b.join(' ')), ...k.face.map(([a, b]) => a + '=' + b), ...k.rest.map(([a, b]) => a + '=' + b), 'Пауза=Esc', 'Выход=⌘ Q'].join('|');
+      await window.__TAURI__.core.invoke('launch_native', { engine: NATIVE_ENGINE[g.sys], rel: g.gameFile, legend });
+      await LIB.patch(g.id, { played: Date.now(), launched: Date.now() });
+      $('nState').innerHTML = 'Игра идёт. <kbd>⌘</kbd> <kbd>Q</kbd>&nbsp;— выйти и&nbsp;вернуться сюда.';
+    } catch (e) { $('goNative').disabled = false; toast('Не&nbsp;получилось запустить: ' + e); }
+  };
+}
 async function playNative(g) {
   if (!LIB.isApp) { toast(`Игры ${g.sys} слишком тяжёлые для браузера&nbsp;— они запускаются в&nbsp;приложении Emulate Everything для Mac и&nbsp;Windows.`); return; }
+  const k = NATIVE_KEYS[g.sys] || NATIVE_KEYS.PSP;
   try {
-    await window.__TAURI__.core.invoke('launch_native', { engine: NATIVE_ENGINE[g.sys], rel: g.gameFile });
+    const legend = [...k.pad.map(([a, b]) => a + '=' + b.join(' ')), ...k.face.map(([a, b]) => a + '=' + b), ...k.rest.map(([a, b]) => a + '=' + b), 'Пауза=Esc', 'Выход=⌘ Q'].join('|');
+      await window.__TAURI__.core.invoke('launch_native', { engine: NATIVE_ENGINE[g.sys], rel: g.gameFile, legend });
     await LIB.patch(g.id, { played: Date.now(), launched: Date.now() });
-    toast(`${g.title} открыта в&nbsp;отдельном окне. Esc&nbsp;— выйти из&nbsp;игры.`);
+    toast(`${g.title} открыта в&nbsp;отдельном окне. Esc&nbsp;— пауза, ⌘Q&nbsp;— выход.`);
   } catch (e) { toast('Не&nbsp;получилось запустить: ' + e); }
 }
 function toast(t) { let d = $('toast'); if (!d) { d = document.createElement('div'); d.id = 'toast'; document.body.append(d); }
@@ -274,6 +310,7 @@ if (LIB.isApp) {
   };
   pullOpened();
   window.__TAURI__.event.listen('open-files', pullOpened);
+  window.__TAURI__.event.listen('engine-closed', () => { if ($('goNative')) { $('goNative').disabled = false; $('nState').innerHTML = '<kbd>Esc</kbd> — пауза · <kbd>⌘</kbd> <kbd>Q</kbd> — выйти из&nbsp;игры и&nbsp;вернуться сюда'; } refresh(); });
 }
 refresh();
 </script>

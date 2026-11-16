@@ -6,6 +6,7 @@
 use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::{Emitter, Manager};
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutState};
 
 // Files opened from Finder / dropped on the Dock icon wait here until the page picks them up
 #[derive(Default)]
@@ -116,15 +117,114 @@ fn engine_binary(app: &tauri::AppHandle, engine: &str) -> Result<PathBuf, String
 
 // Opens a game from the library in a native engine window; tells the page when the window is closed
 #[tauri::command]
-fn launch_native(app: tauri::AppHandle, engine: String, rel: String) -> Result<(), String> {
+fn launch_native(app: tauri::AppHandle, engine: String, rel: String, legend: String) -> Result<(), String> {
     let bin = engine_binary(&app, &engine)?;
     let game = inside(&rel)?;
     let mut cmd = std::process::Command::new(bin);
     cmd.arg(game);
-    if engine == "ppsspp" { cmd.arg("--escape-exit"); }
+    if engine == "ppsspp" {
+        cmd.arg("--fullscreen"); // Esc = PPSSPP pause menu; ⌘Q closes the game (no accidental exit)
+        // borderless window over the whole screen instead of a separate macOS fullscreen Space,
+        // so our hint can be shown on top (known issue: top of the pause menu goes under the notch,
+        // bottom under the Dock — to be solved by embedding the engine, "path B")
+        cmd.env("SDL_VIDEO_MAC_FULLSCREEN_SPACES", "0");
+        // don't let the engine put its window above everything — otherwise our hint can't be on top
+        cmd.env("SDL_ALLOW_TOPMOST", "0");
+        ppsspp_stick_on_arrows();
+    }
     let mut child = cmd.spawn().map_err(|e| e.to_string())?;
-    std::thread::spawn(move || { let _ = child.wait(); let _ = app.emit("engine-closed", ()); });
+    // show the hint a moment later, when the game window is already up, so it lands on top
+    { let app2 = app.clone(); let legend = legend.clone();
+      std::thread::spawn(move || {
+          std::thread::sleep(std::time::Duration::from_millis(1800));
+          // windows on macOS may only be created on the main thread — creating it here crashed the app
+          let app3 = app2.clone();
+          let _ = app2.run_on_main_thread(move || show_overlay(&app3, &legend));
+      }); }
+    let _ = app.global_shortcut().register(Shortcut::new(None, Code::F1));
+    std::thread::spawn(move || {
+        let _ = child.wait();
+        let _ = app.global_shortcut().unregister(Shortcut::new(None, Code::F1));
+        let app4 = app.clone();
+        let _ = app.run_on_main_thread(move || { if let Some(w) = app4.get_webview_window("overlay") { let _ = w.close(); } });
+        let _ = app.emit("engine-closed", ());
+    });
     Ok(())
+}
+
+// Small see-through strip with the controls at the bottom of the screen; clicks and keys pass through it
+// PPSSPP keys: arrows drive only the analog stick (walking), the D-pad moves to I/J/K/L.
+// Arrows on both at once broke games like Hellboy, where D-pad up opens the item menu while walking.
+// Edits PPSSPP's own controls.ini where it already exists; other keys stay as the user set them.
+fn ppsspp_stick_on_arrows() {
+    let home = match dirs::home_dir() { Some(h) => h, None => return };
+    let candidates = [
+        home.join("Library/Application Support/PPSSPP/PSP/SYSTEM"),
+        home.join(".config/ppsspp/PSP/SYSTEM"),
+        home.join("Documents/PPSSPP/PSP/SYSTEM"),
+    ];
+    // keyboard codes: 19-22 = arrows up/down/left/right, 37 I, 38 J, 39 K, 40 L
+    let arrows = ["1-19", "1-20", "1-21", "1-22"];
+    let ijkl = ["1-37", "1-38", "1-39", "1-40"];
+    let want = [
+        ("An.Up", "1-19"), ("An.Down", "1-20"), ("An.Left", "1-21"), ("An.Right", "1-22"),
+        ("Up", "1-37"), ("Down", "1-39"), ("Left", "1-38"), ("Right", "1-40"),
+    ];
+    for dir in candidates.iter() {
+        if !dir.join("ppsspp.ini").exists() && !dir.join("controls.ini").exists() { continue; }
+        let path = dir.join("controls.ini");
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        let mut lines: Vec<String> = text.lines().map(|l| l.to_string()).collect();
+        if !lines.iter().any(|l| l.trim() == "[ControlMapping]") { lines.push("[ControlMapping]".into()); }
+        for (key, code) in want {
+            // the stick gives up I/J/K/L, the D-pad gives up the arrows
+            let drop: &[&str] = if key.starts_with("An.") { &ijkl } else { &arrows };
+            match lines.iter().position(|l| l.split('=').next().map(|k| k.trim() == key).unwrap_or(false)) {
+                Some(i) => {
+                    let val = lines[i].splitn(2, '=').nth(1).unwrap_or("").trim().to_string();
+                    let mut codes: Vec<String> = val.split(',').map(|v| v.trim().to_string())
+                        .filter(|v| !v.is_empty() && !drop.contains(&v.as_str())).collect();
+                    if !codes.iter().any(|v| v == code) { codes.push(code.to_string()); }
+                    lines[i] = format!("{} = {}", key, codes.join(","));
+                }
+                None => {
+                    let at = lines.iter().position(|l| l.trim() == "[ControlMapping]").unwrap() + 1;
+                    lines.insert(at, format!("{} = {}", key, code));
+                }
+            }
+        }
+        let _ = std::fs::write(&path, lines.join("\n") + "\n");
+    }
+}
+
+fn show_overlay(app: &tauri::AppHandle, legend: &str) {
+    if let Some(w) = app.get_webview_window("overlay") { let _ = w.close(); }
+    let (sw, sh, scale) = app.primary_monitor().ok().flatten()
+        .map(|m| (m.size().width as f64, m.size().height as f64, m.scale_factor()))
+        .unwrap_or((1440.0, 900.0, 1.0));
+    let (w, h) = ((sw / scale - 80.0).min(1400.0), 64.0);
+    let url = format!("overlay.html?l={}", urlencoding::encode(legend));
+    if let Ok(win) = tauri::WebviewWindowBuilder::new(app, "overlay", tauri::WebviewUrl::App(url.into()))
+        .title("controls").decorations(false).transparent(true).shadow(false)
+        .always_on_top(true).visible_on_all_workspaces(true).skip_taskbar(true)
+        .resizable(false).focused(false)
+        .inner_size(w, h)
+        .position((sw / scale - w) / 2.0, sh / scale - h - 110.0)
+        .build()
+    {
+        let _ = win.set_ignore_cursor_events(true);
+        let _ = win.set_always_on_top(true);
+        #[cfg(target_os = "macos")]
+        if let Ok(ns) = win.ns_window() {
+            use objc::{msg_send, sel, sel_impl};
+            let ns = ns as *mut objc::runtime::Object;
+            // status-bar level + visible on every Space and over fullscreen windows
+            unsafe {
+                let _: () = msg_send![ns, setLevel: 25i64];
+                let _: () = msg_send![ns, setCollectionBehavior: (1u64 | 16u64 | 256u64)];
+            }
+        }
+    }
 }
 
 // Unpacks an archive from the library (zip / 7z / rar) with the system's built-in `tar`
@@ -170,6 +270,12 @@ fn extract_game(rel: String) -> Result<serde_json::Value, String> {
 fn main() {
     let app = tauri::Builder::default()
         .manage(Opened::default())
+        // F1 while a game is running: show / hide the controls strip
+        .plugin(tauri_plugin_global_shortcut::Builder::new().with_handler(|app, _sc, ev| {
+            if ev.state() == ShortcutState::Pressed {
+                if let Some(w) = app.get_webview_window("overlay") { let _ = w.emit("toggle", ()); }
+            }
+        }).build())
         .invoke_handler(tauri::generate_handler![lib_root, read_text, write_text, write_bytes, trash, reveal, take_opened, read_external, launch_native, extract_game])
         .build(tauri::generate_context!())
         .expect("error while running Emulate Everything");
