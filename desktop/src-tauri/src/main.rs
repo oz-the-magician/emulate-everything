@@ -3,6 +3,8 @@
 // ordinary files in Documents/Emulate Everything (Игры, Обложки, Сохранения).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod retro;
+
 use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::{Emitter, Manager};
@@ -267,6 +269,66 @@ fn extract_game(rel: String) -> Result<serde_json::Value, String> {
     Ok(serde_json::json!({ "rel": game_rel, "size": size, "sys": sys }))
 }
 
+// ---------- built-in engine ("path B"): the core draws inside our own window ----------
+// Engine files live in the bundle: Resources/engines/<engine>-core/ (the core library + system/ folder)
+fn core_files(app: &tauri::AppHandle, engine: &str) -> Result<(PathBuf, PathBuf), String> {
+    let base = app.path().resource_dir().map_err(|e| e.to_string())?.join("engines").join(format!("{engine}-core"));
+    let lib = std::fs::read_dir(&base).map_err(|_| format!("встроенный движок {engine} не найден (папка engines-native/{engine}-core)"))?
+        .flatten().map(|e| e.path())
+        .find(|p| p.extension().map(|x| x == "dylib" || x == "dll" || x == "so").unwrap_or(false))
+        .ok_or(format!("в папке {engine}-core нет файла ядра"))?;
+    Ok((lib, base.join("system")))
+}
+
+#[tauri::command]
+async fn core_start(app: tauri::AppHandle, engine: String, rel: String) -> Result<serde_json::Value, String> {
+    let (lib, system) = core_files(&app, &engine)?;
+    let game = inside(&rel)?;
+    let saves = root()?.join("Сохранения").join(engine.to_uppercase());
+    // engine log next to the library, started fresh for every game (after a crash: read its last lines)
+    retro::log_open(&root()?.join("engine-log.txt"));
+    // PSP picture at its own size (480×272): light enough to pass to the page every frame
+    let options = vec![("ppsspp_internal_resolution".to_string(), "480x272".to_string())];
+    // loading a game can take a few seconds: done off the async workers
+    tauri::async_runtime::spawn_blocking(move || retro::start(retro::Start { core: lib, system, saves, game, options }))
+        .await.map_err(|e| e.to_string())??;
+    if let Some(w) = app.get_webview_window("main") { let _ = w.set_fullscreen(true); }
+    Ok(serde_json::json!({ "aspect": *retro::shared().aspect.lock().unwrap() }))
+}
+
+// Latest picture: 12-byte header (width, height, number) + RGBA pixels; empty if nothing new since `seq`
+#[tauri::command]
+async fn core_frame(seq: u32) -> tauri::ipc::Response {
+    let f = retro::shared().frame.lock().unwrap();
+    if f.w == 0 || f.seq == seq { return tauri::ipc::Response::new(Vec::new()); }
+    let mut out = Vec::with_capacity(12 + f.rgba.len());
+    out.extend_from_slice(&f.w.to_le_bytes()); out.extend_from_slice(&f.h.to_le_bytes()); out.extend_from_slice(&f.seq.to_le_bytes());
+    out.extend_from_slice(&f.rgba);
+    tauri::ipc::Response::new(out)
+}
+
+#[tauri::command]
+async fn core_input(buttons: u32, ax: i32, ay: i32, fast: bool) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let s = retro::shared();
+    s.buttons.store(buttons, Relaxed); s.ax.store(ax.clamp(-32767, 32767), Relaxed); s.ay.store(ay.clamp(-32767, 32767), Relaxed); s.fast.store(fast, Relaxed);
+}
+
+#[tauri::command]
+async fn core_pause(on: bool) { retro::shared().paused.store(on, std::sync::atomic::Ordering::SeqCst); }
+
+#[tauri::command]
+async fn core_stop(app: tauri::AppHandle) {
+    let _ = tauri::async_runtime::spawn_blocking(retro::stop).await;
+    if let Some(w) = app.get_webview_window("main") { let _ = w.set_fullscreen(false); }
+}
+
+#[tauri::command]
+async fn core_status() -> serde_json::Value {
+    let s = retro::shared();
+    serde_json::json!({ "running": s.running.load(std::sync::atomic::Ordering::SeqCst), "error": s.error.lock().unwrap().clone() })
+}
+
 fn main() {
     let app = tauri::Builder::default()
         .manage(Opened::default())
@@ -276,7 +338,8 @@ fn main() {
                 if let Some(w) = app.get_webview_window("overlay") { let _ = w.emit("toggle", ()); }
             }
         }).build())
-        .invoke_handler(tauri::generate_handler![lib_root, read_text, write_text, write_bytes, trash, reveal, take_opened, read_external, launch_native, extract_game])
+        .invoke_handler(tauri::generate_handler![lib_root, read_text, write_text, write_bytes, trash, reveal, take_opened, read_external, launch_native, extract_game,
+            core_start, core_frame, core_input, core_pause, core_stop, core_status])
         .build(tauri::generate_context!())
         .expect("error while running Emulate Everything");
     #[allow(unused_variables)]

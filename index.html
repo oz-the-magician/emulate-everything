@@ -187,9 +187,15 @@ function renderLaunch(id) {
             ${k.rest.map(([a, b]) => `<div class="krow"><span>${a}</span><b>${kb([b])}</b></div>`).join('')}</div>
           <div class="gpnote">${ic('gamepad-2', 22)}<span>Геймпад подключится сам&nbsp;— просто нажмите на&nbsp;нём кнопку в&nbsp;игре.</span></div>
         </div>
-        <div class="acts"><button class="btn pri big" id="goNative">${ic('play', 20)}Начать</button></div>
-        <p class="muted" style="margin:0;font-size:14px" id="nState"><kbd>Esc</kbd> — пауза · <kbd>⌘</kbd> <kbd>Q</kbd> — выйти из&nbsp;игры и&nbsp;вернуться сюда</p>
+        <div class="acts"><button class="btn pri big" id="goCore">${ic('play', 20)}Начать</button><button class="btn" id="goNative">Старый способ: PPSSPP отдельно</button></div>
+        <p class="muted" style="margin:0;font-size:14px" id="nState"><kbd>Esc</kbd> — меню: продолжить или&nbsp;выйти из&nbsp;игры</p>
       </div></div></div>`;
+  // path B (test): the engine draws inside our own window, our own pause menu and hints
+  $('goCore').onclick = async () => {
+    const legend = [...k.pad.map(([a, b]) => a + '=' + b.join(' ')), ...k.face.map(([a, b]) => a + '=' + b), ...k.rest.map(([a, b]) => a + '=' + b), 'Меню=Esc'].join('|');
+    await LIB.patch(g.id, { played: Date.now(), launched: Date.now() });
+    location.href = 'core-player.html?' + new URLSearchParams({ engine: NATIVE_ENGINE[g.sys], rel: g.gameFile, id: g.id, title: g.title, l: legend });
+  };
   $('goNative').onclick = async () => {
     $('goNative').disabled = true;
     try {
@@ -310,7 +316,7 @@ if (LIB.isApp) {
   };
   pullOpened();
   window.__TAURI__.event.listen('open-files', pullOpened);
-  window.__TAURI__.event.listen('engine-closed', () => { if ($('goNative')) { $('goNative').disabled = false; $('nState').innerHTML = '<kbd>Esc</kbd> — пауза · <kbd>⌘</kbd> <kbd>Q</kbd> — выйти из&nbsp;игры и&nbsp;вернуться сюда'; } refresh(); });
+  window.__TAURI__.event.listen('engine-closed', () => { if ($('goNative')) { $('goNative').disabled = false; $('nState').innerHTML = '<kbd>Esc</kbd> — меню: продолжить или&nbsp;выйти из&nbsp;игры'; } refresh(); });
 }
 refresh();
 </script>
