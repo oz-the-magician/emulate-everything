@@ -232,7 +232,8 @@ fn show_overlay(app: &tauri::AppHandle, legend: &str) {
 // Unpacks an archive from the library (zip / 7z / rar) with the system's built-in `tar`
 // (bsdtar on macOS and Windows reads all three), keeps the biggest disc image, trashes the archive.
 #[tauri::command]
-fn extract_game(rel: String) -> Result<serde_json::Value, String> {
+fn extract_game(rel: String, only_ps2: Option<bool>) -> Result<serde_json::Value, String> {
+    let only_ps2 = only_ps2.unwrap_or(false);
     let arc = inside(&rel)?;
     let stem = arc.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "game".into());
     let dest_rel = format!("Игры/{}", stem);
@@ -253,7 +254,10 @@ fn extract_game(rel: String) -> Result<serde_json::Value, String> {
         } }
     }
     let mut best = None; walk(&dest, &mut best);
-    let (game, size) = best.ok_or("в архиве нет образа диска")?;
+    let (game, size) = match best {
+        Some(b) => b,
+        None => { if only_ps2 { let _ = std::fs::remove_dir_all(&dest); } return Err("в архиве нет образа диска".into()); }
+    };
     // PSP discs carry "PSP GAME" in the volume header at 0x8000
     let mut sys = serde_json::Value::Null;
     let ext = game.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
@@ -263,10 +267,59 @@ fn extract_game(rel: String) -> Result<serde_json::Value, String> {
         let mut buf = [0u8; 256];
         if f.seek(SeekFrom::Start(0x8000)).is_ok() && f.read_exact(&mut buf).is_ok() && buf.windows(8).any(|w| w == b"PSP GAME") { sys = "PSP".into(); }
     }
+    if sys.is_null() { if let Some(s) = disc_system(&game) { sys = s.into(); } }
+    // only checking whether it is a PS2 CD: if not, undo the unpacking and leave the archive alone
+    if only_ps2 && sys != "PS2" {
+        let _ = std::fs::remove_dir_all(&dest);
+        return Ok(serde_json::json!({ "sys": sys }));
+    }
     let root = root()?;
     let game_rel = game.strip_prefix(&root).map_err(|e| e.to_string())?.to_string_lossy().replace('\\', "/");
     let _ = trash(rel);
     Ok(serde_json::json!({ "rel": game_rel, "size": size, "sys": sys }))
+}
+
+// Which PlayStation a disc image is for: reads SYSTEM.CNF from the disc's file table.
+// "BOOT2 = …" → PS2, "BOOT = …" → PS1. Works for plain .iso (2048-byte sectors) and raw CD .bin (2352).
+fn disc_system(path: &std::path::Path) -> Option<&'static str> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(path).ok()?;
+    // (sector size, offset of the data inside a sector): iso, raw mode 1, raw mode 2
+    for (ss, off) in [(2048u64, 0u64), (2352, 16), (2352, 24)] {
+        let mut read = |lba: u64, len: usize| -> Option<Vec<u8>> {
+            let mut out = Vec::with_capacity(len);
+            let mut lba = lba;
+            while out.len() < len {
+                let mut buf = vec![0u8; 2048];
+                f.seek(SeekFrom::Start(lba * ss + off)).ok()?;
+                f.read_exact(&mut buf).ok()?;
+                out.extend_from_slice(&buf); lba += 1;
+            }
+            out.truncate(len); Some(out)
+        };
+        let pvd = match read(16, 2048) { Some(p) => p, None => continue };
+        if &pvd[1..6] != b"CD001" { continue; }
+        let root_lba = u32::from_le_bytes(pvd[158..162].try_into().ok()?) as u64;
+        let root_len = (u32::from_le_bytes(pvd[166..170].try_into().ok()?) as usize).min(64 * 2048);
+        let dir = read(root_lba, root_len)?;
+        let mut i = 0;
+        while i < dir.len() {
+            let n = dir[i] as usize;
+            if n == 0 { i = (i / 2048 + 1) * 2048; continue; } // records don't cross sector borders
+            if i + 33 > dir.len() { break; }
+            let name_len = dir[i + 32] as usize;
+            let name = String::from_utf8_lossy(&dir[i + 33..(i + 33 + name_len).min(dir.len())]).to_uppercase();
+            if name.starts_with("SYSTEM.CNF") {
+                let lba = u32::from_le_bytes(dir[i + 2..i + 6].try_into().ok()?) as u64;
+                let len = (u32::from_le_bytes(dir[i + 10..i + 14].try_into().ok()?) as usize).min(4096);
+                let cnf = String::from_utf8_lossy(&read(lba, len)?).to_uppercase();
+                return if cnf.contains("BOOT2") { Some("PS2") } else if cnf.contains("BOOT") { Some("PS1") } else { None };
+            }
+            i += n;
+        }
+        return None;
+    }
+    None
 }
 
 // ---------- built-in engine ("path B"): the core draws inside our own window ----------
@@ -280,17 +333,37 @@ fn core_files(app: &tauri::AppHandle, engine: &str) -> Result<(PathBuf, PathBuf)
     Ok((lib, base.join("system")))
 }
 
+// A raw CD image (.bin) comes with a small table of contents (.cue). Engines like Play! can only read
+// the disc through the .cue, so when one lies next to the image, the engine gets the .cue.
+fn with_cue(game: PathBuf) -> PathBuf {
+    let ext = game.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+    if ext != "bin" && ext != "img" { return game; }
+    let same = game.with_extension("cue");
+    if same.is_file() { return same; }
+    let cues: Vec<PathBuf> = game.parent().and_then(|d| std::fs::read_dir(d).ok()).map(|rd| rd.flatten().map(|e| e.path())
+        .filter(|p| p.extension().map(|x| x.to_string_lossy().eq_ignore_ascii_case("cue")).unwrap_or(false)).collect()).unwrap_or_default();
+    if cues.len() == 1 { cues[0].clone() } else { game }
+}
+
 #[tauri::command]
 async fn core_start(app: tauri::AppHandle, engine: String, rel: String) -> Result<serde_json::Value, String> {
     let (lib, system) = core_files(&app, &engine)?;
-    let game = inside(&rel)?;
+    let game = with_cue(inside(&rel)?);
     let saves = root()?.join("Сохранения").join(engine.to_uppercase());
     // engine log next to the library, started fresh for every game (after a crash: read its last lines)
-    retro::log_open(&root()?.join("engine-log.txt"));
-    // PSP picture at its own size (480×272): light enough to pass to the page every frame
-    let options = vec![("ppsspp_internal_resolution".to_string(), "480x272".to_string())];
+    retro::log_open(&root()?.join("engine-log.txt"), &format!("движок {engine} · {}", game.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
+    // settings per engine; the picture stays at the console's own size — light enough to pass to the page every frame
+    let o = |k: &str, v: &str| (k.to_string(), v.to_string());
+    let options = match engine.as_str() {
+        "ppsspp" => vec![o("ppsspp_internal_resolution", "480x272")],
+        // PCEE2 on Mac: no OpenGL, and its "software" mode still needs Vulkan to show the picture → try Metal
+        "pcee2" => vec![o("pcsx2_renderer", "metal")],
+        // PS2: engine defaults (native size); if the engine offers a choice of renderer, OpenGL is picked by itself
+        _ => vec![],
+    };
     // loading a game can take a few seconds: done off the async workers
-    tauri::async_runtime::spawn_blocking(move || retro::start(retro::Start { core: lib, system, saves, game, options }))
+    let name = engine.clone();
+    tauri::async_runtime::spawn_blocking(move || retro::start(retro::Start { name, core: lib, system, saves, game, options }))
         .await.map_err(|e| e.to_string())??;
     if let Some(w) = app.get_webview_window("main") { let _ = w.set_fullscreen(true); }
     Ok(serde_json::json!({ "aspect": *retro::shared().aspect.lock().unwrap() }))
@@ -308,11 +381,16 @@ async fn core_frame(seq: u32) -> tauri::ipc::Response {
 }
 
 #[tauri::command]
-async fn core_input(buttons: u32, ax: i32, ay: i32, fast: bool) {
+async fn core_input(buttons: u32, ax: i32, ay: i32, rx: Option<i32>, ry: Option<i32>, fast: bool) {
     use std::sync::atomic::Ordering::Relaxed;
     let s = retro::shared();
-    s.buttons.store(buttons, Relaxed); s.ax.store(ax.clamp(-32767, 32767), Relaxed); s.ay.store(ay.clamp(-32767, 32767), Relaxed); s.fast.store(fast, Relaxed);
+    s.buttons.store(buttons, Relaxed); s.ax.store(ax.clamp(-32767, 32767), Relaxed); s.ay.store(ay.clamp(-32767, 32767), Relaxed);
+    s.rx.store(rx.unwrap_or(0).clamp(-32767, 32767), Relaxed); s.ry.store(ry.unwrap_or(0).clamp(-32767, 32767), Relaxed); s.fast.store(fast, Relaxed);
 }
+
+// A note from the game page into the engine log
+#[tauri::command]
+async fn core_log(text: String) { retro::page_note(&text); }
 
 #[tauri::command]
 async fn core_pause(on: bool) { retro::shared().paused.store(on, std::sync::atomic::Ordering::SeqCst); }
@@ -339,11 +417,18 @@ fn main() {
             }
         }).build())
         .invoke_handler(tauri::generate_handler![lib_root, read_text, write_text, write_bytes, trash, reveal, take_opened, read_external, launch_native, extract_game,
-            core_start, core_frame, core_input, core_pause, core_stop, core_status])
+            core_start, core_frame, core_input, core_pause, core_stop, core_status, core_log])
         .build(tauri::generate_context!())
         .expect("error while running Emulate Everything");
     #[allow(unused_variables)]
     app.run(|handle, event| {
+        // closing the app while an engine is stuck inside a game: leave at once, without the usual
+        // tidy-up that would touch the still-running engine (that crashed: "quit unexpectedly")
+        if matches!(event, tauri::RunEvent::Exit | tauri::RunEvent::ExitRequested { .. })
+            && retro::shared().running.load(std::sync::atomic::Ordering::SeqCst) {
+            retro::stop();
+            if retro::shared().running.load(std::sync::atomic::Ordering::SeqCst) { unsafe { libc::_exit(0); } }
+        }
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         if let tauri::RunEvent::Opened { urls } = event {
             let paths: Vec<String> = urls.iter().filter_map(|u| u.to_file_path().ok()).map(|p| p.to_string_lossy().into_owned()).collect();

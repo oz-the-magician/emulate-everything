@@ -1,4 +1,4 @@
-//! Built-in engine host ("path B"): loads a libretro core (first: PPSSPP for PSP) and runs it
+//! Built-in engine host ("path B"): loads a libretro core (PPSSPP for PSP; Play! / PCEE2 for PS2) and runs it
 //! inside our own window. The core draws into an offscreen OpenGL framebuffer; every frame is
 //! read back and handed to the page, which paints it on a <canvas>. Sound goes straight to the
 //! speakers, keys come from the page. Pause menu, hints etc. are ordinary HTML on top.
@@ -46,6 +46,8 @@ const FRAME_VALID: usize = usize::MAX; // RETRO_HW_FRAME_BUFFER_VALID == (void*)
 // RetroPad button numbers (RETRO_DEVICE_ID_JOYPAD_*)
 pub const DEV_JOYPAD: u32 = 1;
 pub const DEV_ANALOG: u32 = 5;
+/// The pad chosen from the engine's own list (SET_CONTROLLER_INFO); plain RetroPad if it offers none
+static PAD_DEVICE: AtomicU32 = AtomicU32::new(1);
 pub const ID_MASK: u32 = 256;
 
 // ---------- state shared with the page (any thread) ----------
@@ -54,6 +56,7 @@ pub struct Shared {
     pub frame: Mutex<Frame>,
     pub buttons: AtomicU32,   // bit n = RetroPad button n
     pub ax: AtomicI32, pub ay: AtomicI32, // left stick, -32767..32767, y down = positive
+    pub rx: AtomicI32, pub ry: AtomicI32, // right stick (PS2)
     pub fast: AtomicBool, pub paused: AtomicBool, pub stop: AtomicBool, pub running: AtomicBool,
     pub error: Mutex<Option<String>>,
     pub aspect: Mutex<f32>,
@@ -62,7 +65,7 @@ pub fn shared() -> &'static Shared {
     static S: OnceLock<Shared> = OnceLock::new();
     S.get_or_init(|| Shared {
         frame: Mutex::new(Frame { w: 0, h: 0, seq: 0, rgba: Vec::new() }),
-        buttons: AtomicU32::new(0), ax: AtomicI32::new(0), ay: AtomicI32::new(0),
+        buttons: AtomicU32::new(0), ax: AtomicI32::new(0), ay: AtomicI32::new(0), rx: AtomicI32::new(0), ry: AtomicI32::new(0),
         fast: AtomicBool::new(false), paused: AtomicBool::new(false), stop: AtomicBool::new(false),
         running: AtomicBool::new(false), error: Mutex::new(None), aspect: Mutex::new(0.0),
     })
@@ -102,8 +105,9 @@ struct Core {
 
 /// Everything needed to start a game.
 pub struct Start {
-    pub core: PathBuf,      // .../ppsspp_libretro.dylib
-    pub system: PathBuf,    // folder that contains PPSSPP/ (fonts, flash0 …)
+    pub name: String,       // short engine name for the log: ppsspp, play, pcee2
+    pub core: PathBuf,      // .../<engine>_libretro.dylib
+    pub system: PathBuf,    // the engine's system folder (PPSSPP/ fonts, pcsx2/bios …)
     pub saves: PathBuf,     // where the game's own saves go
     pub game: PathBuf,
     pub options: Vec<(String, String)>, // core option overrides
@@ -112,14 +116,18 @@ pub struct Start {
 /// Starts the engine thread; returns once the game is loaded (or failed to load).
 pub fn start(s: Start) -> Result<(), String> {
     let sh = shared();
-    if sh.running.load(Ordering::SeqCst) { return Err("игра уже запущена".into()); }
+    if sh.running.load(Ordering::SeqCst) { return Err("Прошлая игра зависла и всё ещё занимает движок. Закройте приложение (⌘Q) и откройте снова.".into()); }
     sh.stop.store(false, Ordering::SeqCst);
     sh.paused.store(false, Ordering::SeqCst);
     sh.buttons.store(0, Ordering::SeqCst);
     sh.ax.store(0, Ordering::SeqCst); sh.ay.store(0, Ordering::SeqCst);
+    sh.rx.store(0, Ordering::SeqCst); sh.ry.store(0, Ordering::SeqCst);
+    *ENGINE_TAG.lock().unwrap() = s.name.clone();
     *sh.error.lock().unwrap() = None;
     { let mut f = sh.frame.lock().unwrap(); f.w = 0; f.h = 0; f.rgba.clear(); }
     sh.running.store(true, Ordering::SeqCst);
+    idle();
+    start_watchdog();
     let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
     std::thread::Builder::new().name("engine".into()).stack_size(16 << 20).spawn(move || {
         let r = engine_thread(s, &tx);
@@ -140,9 +148,11 @@ pub fn start(s: Start) -> Result<(), String> {
 pub fn stop() {
     shared().stop.store(true, Ordering::SeqCst);
     for _ in 0..300 { // wait up to 3 s for the thread to finish
-        if !shared().running.load(Ordering::SeqCst) { break; }
+        if !shared().running.load(Ordering::SeqCst) { return; }
         std::thread::sleep(Duration::from_millis(10));
     }
+    // the engine doesn't come back: we stop waiting, the app stays usable (another game needs a restart)
+    note("[сторож] движок не отпускает управление — выход без него; следующую игру можно запустить после перезапуска приложения");
 }
 
 /// Loads a core once and keeps it for the whole life of the app. Unloading it right after a game
@@ -163,13 +173,27 @@ fn core_library(path: &std::path::Path) -> Result<&'static libloading::Library, 
 // Started fresh for every game, so after a crash the last lines show where it happened.
 static LOG_FD: AtomicI32 = AtomicI32::new(-1);
 
-/// Opens (empties) the log file and makes sure a crash leaves its reason there.
-pub fn log_open(path: &std::path::Path) {
+/// Opens the log for one more launch. The file keeps the history of earlier launches (about the
+/// last 2 MB), each launch starts with a header line: time, engine, game.
+pub fn log_open(path: &std::path::Path, header: &str) {
     use std::os::fd::IntoRawFd;
-    if let Ok(f) = std::fs::File::create(path) {
+    // keep the file small: when it grows past 2 MB, only its last 1.5 MB stay
+    if let Ok(meta) = std::fs::metadata(path) {
+        if meta.len() > 2 << 20 {
+            if let Ok(all) = std::fs::read(path) {
+                let mut cut = all.len() - (3 << 19);
+                while cut < all.len() && all[cut] != b'\n' { cut += 1; }
+                let _ = std::fs::write(path, &all[(cut + 1).min(all.len())..]);
+            }
+        }
+    }
+    if let Ok(f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
         let old = LOG_FD.swap(f.into_raw_fd(), Ordering::SeqCst);
         if old >= 0 { unsafe { libc::close(old); } }
     }
+    *LOG_T0.lock().unwrap() = Some(Instant::now());
+    raw_line(&format!("\n===== {} · {header} =====\n", now_text()));
+    capture_output();
     static HOOKS: std::sync::Once = std::sync::Once::new();
     HOOKS.call_once(|| {
         // an error inside our own code
@@ -204,14 +228,86 @@ extern "C" fn on_crash(sig: i32) {
     }
 }
 
-fn log_line(text: &str) {
-    eprintln!("{text}");
+static LOG_T0: Mutex<Option<Instant>> = Mutex::new(None);
+static ORIG_ERR: AtomicI32 = AtomicI32::new(-1); // the app's real error output (before capture_output)
+
+fn raw_line(line: &str) {
     let fd = LOG_FD.load(Ordering::SeqCst);
-    if fd < 0 { return; }
-    static T0: OnceLock<Instant> = OnceLock::new();
-    let t = T0.get_or_init(Instant::now).elapsed().as_secs_f64();
-    let line = format!("{t:8.2}s {text}\n");
-    unsafe { libc::write(fd, line.as_ptr() as *const c_void, line.len()); }
+    if fd >= 0 { unsafe { libc::write(fd, line.as_ptr() as *const c_void, line.len()); } }
+}
+
+/// One line of the log, with seconds since this launch started.
+fn log_line(text: &str) {
+    let e = ORIG_ERR.load(Ordering::SeqCst);
+    let e = if e >= 0 { e } else { 2 };
+    let echo = format!("{text}\n");
+    unsafe { libc::write(e, echo.as_ptr() as *const c_void, echo.len()); }
+    let t = LOG_T0.lock().unwrap().map(|t| t.elapsed().as_secs_f64()).unwrap_or(0.0);
+    raw_line(&format!("{t:8.2}s {text}\n"));
+}
+
+/// Notes from the game page (start, first picture, pause, errors on the page …).
+pub fn page_note(text: &str) { log_line(&format!("[экран] {text}")); }
+
+/// Local date and time for the launch header.
+fn now_text() -> String {
+    unsafe {
+        let t = libc::time(std::ptr::null_mut());
+        let mut tm: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&t, &mut tm);
+        format!("{:04}-{:02}-{:02} {:02}:{:02}:{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec)
+    }
+}
+
+/// Everything engines print on their own (not through our log channel) also goes to the log:
+/// the app's standard output and error output are redirected into a pipe that is read line by line.
+fn capture_output() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| unsafe {
+        let mut fds = [0i32; 2];
+        if libc::pipe(fds.as_mut_ptr()) != 0 { return; }
+        ORIG_ERR.store(libc::dup(2), Ordering::SeqCst);
+        #[cfg(target_os = "macos")]
+        { extern "C" { static __stdoutp: *mut libc::FILE; } libc::setvbuf(__stdoutp, std::ptr::null_mut(), libc::_IOLBF, 0); }
+        libc::dup2(fds[1], 1);
+        libc::dup2(fds[1], 2);
+        libc::close(fds[1]);
+        let rd = fds[0];
+        let _ = std::thread::Builder::new().name("output-to-log".into()).spawn(move || {
+            use std::io::BufRead;
+            use std::os::fd::FromRawFd;
+            let r = std::io::BufReader::new(std::fs::File::from_raw_fd(rd));
+            for line in r.split(b'\n').flatten() {
+                let t = String::from_utf8_lossy(&line).trim_end().to_string();
+                if !t.is_empty() { log_line(&format!("[вывод] {t}")); }
+            }
+        });
+    });
+}
+
+// ---------- watchdog: which step the engine is busy with, and for how long ----------
+static BUSY: Mutex<Option<(&'static str, Instant)>> = Mutex::new(None);
+fn busy(stage: &'static str) { *BUSY.lock().unwrap() = Some((stage, Instant::now())); }
+fn idle() { *BUSY.lock().unwrap() = None; }
+
+/// While a game runs: if the engine hasn't come back from a step for more than 3 s, say so in the
+/// log every 5 s — a frozen engine then shows where it is stuck.
+fn start_watchdog() {
+    let _ = std::thread::Builder::new().name("watchdog".into()).spawn(|| {
+        let mut last_said: Option<Instant> = None;
+        std::thread::sleep(Duration::from_millis(500));
+        while shared().running.load(Ordering::SeqCst) {
+            let b = *BUSY.lock().unwrap();
+            if let Some((stage, since)) = b {
+                let s = since.elapsed().as_secs_f64();
+                if s > 3.0 && last_said.map(|t| t.elapsed() >= Duration::from_secs(5)).unwrap_or(true) {
+                    note(&format!("[сторож] движок не отвечает: шаг «{stage}» идёт уже {s:.0} с"));
+                    last_said = Some(Instant::now());
+                }
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    });
 }
 
 /// Short notes about what the engine is doing.
@@ -255,7 +351,9 @@ fn engine_thread(s: Start, tx: &std::sync::mpsc::Sender<Result<(), String>>) -> 
         };
 
         set_env(cb_env);
-        init();
+        busy("запуск ядра");
+        guarded(init).map_err(|e| engine_error("запуск ядра", e))?;
+        idle();
         set_video(cb_video); set_sample(cb_sample); set_batch(cb_batch);
         set_poll(cb_poll); set_state(cb_state);
 
@@ -268,12 +366,22 @@ fn engine_thread(s: Start, tx: &std::sync::mpsc::Sender<Result<(), String>>) -> 
             data = std::fs::read(&s.game).map_err(|e| e.to_string())?;
             gi.data = data.as_ptr() as *const c_void; gi.size = data.len();
         }
-        note(&format!("открываю игру {}", s.game.display()));
-        if !load(&gi) {
-            (core.deinit)();
-            return Err("ядро не смогло открыть игру".into());
+        if !si.library_name.is_null() {
+            let v = if si.library_version.is_null() { String::new() } else { CStr::from_ptr(si.library_version).to_string_lossy().into_owned() };
+            note(&format!("ядро: {} {v}", CStr::from_ptr(si.library_name).to_string_lossy()));
         }
-        port_dev(0, DEV_JOYPAD);
+        note(&format!("открываю игру {}", s.game.display()));
+        busy("открытие игры");
+        let loaded = guarded_load(load, &gi);
+        idle();
+        match loaded {
+            Ok(true) => {}
+            Ok(false) => { let _ = guarded(core.deinit); return Err("Движок не смог открыть этот файл.".into()); }
+            Err(e) => return Err(engine_error("открытие игры", e)),
+        }
+        let pad_dev = PAD_DEVICE.swap(DEV_JOYPAD, Ordering::SeqCst);
+        note(&format!("джойстик для игрока 1: {}", if pad_dev == DEV_JOYPAD { "обычный".to_string() } else { format!("со стиками ({pad_dev})") }));
+        port_dev(0, pad_dev);
         let mut av = AvInfo::default();
         av_info(&mut av);
         if av.timing.fps <= 1.0 { av.timing.fps = 60.0; }
@@ -289,7 +397,7 @@ fn engine_thread(s: Start, tx: &std::sync::mpsc::Sender<Result<(), String>>) -> 
                 hw.reset
             })
         }).flatten();
-        if let Some(Some(reset)) = hw_ready { reset(); }
+        if let Some(Some(reset)) = hw_ready { busy("подготовка графики"); guarded(reset).map_err(|e| engine_error("подготовка графики", e))?; idle(); }
 
         // sound: opened here and kept alive by this thread
         let _stream = audio_out::open(audio.clone(), av.timing.sample_rate);
@@ -312,7 +420,13 @@ fn engine_thread(s: Start, tx: &std::sync::mpsc::Sender<Result<(), String>>) -> 
                 next = Instant::now();
                 continue;
             }
-            (core.run)();
+            busy(if frames == 0 { "первый кадр игры" } else { "кадр игры" });
+            let r = guarded(core.run);
+            idle();
+            if let Err(e) = r {
+                // the engine is in an unknown state now: don't ask it to clean up, just stop
+                return Err(engine_error("игра", e));
+            }
             frames += 1;
             if frames == 1 || frames == 60 { note(&format!("кадр {frames} готов")); }
             let now = Instant::now();
@@ -326,11 +440,13 @@ fn engine_thread(s: Start, tx: &std::sync::mpsc::Sender<Result<(), String>>) -> 
         // The other way round the engine tidied up graphics it had already freed → crash on exit.
         // It is called without holding our own state, because the engine may call us back meanwhile.
         let destroy = with_emu(|e| e.hw.as_ref().and_then(|h| h.destroy)).flatten();
-        if let Some(d) = destroy { note("выход: ядро убирает графику"); d(); }
+        if let Some(d) = destroy { note("выход: ядро убирает графику"); let _ = guarded(d).map_err(|e| engine_error("выход", e)); }
+        busy("выход");
         note("выход: выгружаю игру");
-        (core.unload_game)();
+        let _ = guarded(core.unload_game).map_err(|e| engine_error("выход", e));
         note("выход: останавливаю ядро");
-        (core.deinit)();
+        let _ = guarded(core.deinit).map_err(|e| engine_error("выход", e));
+        idle();
         note("выход: готово");
         // the library itself stays loaded (see core_library)
     }
@@ -355,7 +471,27 @@ unsafe extern "C" fn cb_env(cmd: u32, data: *mut c_void) -> bool {
             if f > 2 { return false; }
             with_emu(|e| e.pixfmt = f); true
         }
-        (11, _) | (35, _) | (13, _) => true, // input descriptors, controller info, disk control: noted, not used yet
+        (11, _) | (13, _) => true, // input descriptors, disk control: noted, not used yet
+        (35, _) => { // SET_CONTROLLER_INFO: which pads the engine offers on port 1 — pick the one with sticks (DualShock)
+            #[repr(C)] struct Desc { desc: *const std::os::raw::c_char, id: u32 }
+            #[repr(C)] struct Info { types: *const Desc, num: u32 }
+            if !data.is_null() {
+                let info = &*(data as *const Info);
+                if !info.types.is_null() {
+                    let mut names = Vec::new(); let mut pick = None;
+                    for i in 0..info.num as usize {
+                        let d = &*info.types.add(i);
+                        let name = if d.desc.is_null() { String::new() } else { std::ffi::CStr::from_ptr(d.desc).to_string_lossy().into_owned() };
+                        let low = name.to_lowercase();
+                        if pick.is_none() && (low.contains("dualshock") || low.contains("analog")) { pick = Some(d.id); }
+                        names.push(format!("{name} ({})", d.id));
+                    }
+                    note(&format!("джойстики, что предлагает движок: {}", names.join(", ")));
+                    if let Some(id) = pick { PAD_DEVICE.store(id, Ordering::SeqCst); }
+                }
+            }
+            true
+        }
         (14, _) => set_hw_render(data as *mut HwRender), // SET_HW_RENDER
         (15, _) => { // GET_VARIABLE
             let v = &mut *(data as *mut Variable);
@@ -369,8 +505,17 @@ unsafe extern "C" fn cb_env(cmd: u32, data: *mut c_void) -> bool {
                 while !(*p).key.is_null() {
                     let key = CStr::from_ptr((*p).key).to_string_lossy().into_owned();
                     let desc = if (*p).value.is_null() { String::new() } else { CStr::from_ptr((*p).value).to_string_lossy().into_owned() };
-                    let def = desc.split_once("; ").map(|(_, opts)| opts.split('|').next().unwrap_or("").to_string()).unwrap_or_default();
-                    let val = e.overrides.get(&key).cloned().unwrap_or(def);
+                    let opts: Vec<String> = desc.split_once("; ").map(|(_, o)| o.split('|').map(|x| x.to_string()).collect()).unwrap_or_default();
+                    let def = opts.first().cloned().unwrap_or_default();
+                    // we can only draw with OpenGL: if the core lets us pick its renderer, pick OpenGL
+                    // (no OpenGL on offer, e.g. PCEE2 on Mac: Vulkan / Metal / software → software, the picture comes ready-made)
+                    let gl_pick = if key.contains("renderer") {
+                        opts.iter().find(|o| o.eq_ignore_ascii_case("opengl"))
+                            .or_else(|| opts.iter().find(|o| o.eq_ignore_ascii_case("software"))).cloned()
+                    } else { None };
+                    let val = e.overrides.get(&key).cloned().or(gl_pick).unwrap_or(def);
+                    // the log lists every option of the engine: chosen value and what else is possible
+                    log_line(&format!("[настройка] {key} = {val}   (варианты: {})", opts.join(" | ")));
                     e.vars.insert(key, CString::new(val).unwrap_or_default());
                     p = p.add(1);
                 }
@@ -410,6 +555,27 @@ unsafe extern "C" fn cb_env(cmd: u32, data: *mut c_void) -> bool {
     }
 }
 
+// Calls into the engine go through src/guard.cpp: an error the engine "throws" becomes text here
+// instead of closing the whole app.
+extern "C" {
+    fn ee_guard_void(f: unsafe extern "C" fn(), err: *mut c_char, n: libc::c_ulong) -> i32;
+    fn ee_guard_load(f: unsafe extern "C" fn(*const GameInfo) -> bool, game: *const GameInfo, ok: *mut bool, err: *mut c_char, n: libc::c_ulong) -> i32;
+}
+unsafe fn guarded(f: unsafe extern "C" fn()) -> Result<(), String> {
+    let mut buf = [0 as c_char; 512];
+    if ee_guard_void(f, buf.as_mut_ptr(), buf.len() as libc::c_ulong) == 0 { Ok(()) }
+    else { Err(CStr::from_ptr(buf.as_ptr()).to_string_lossy().into_owned()) }
+}
+unsafe fn guarded_load(f: unsafe extern "C" fn(*const GameInfo) -> bool, gi: *const GameInfo) -> Result<bool, String> {
+    let mut buf = [0 as c_char; 512]; let mut ok = false;
+    if ee_guard_load(f, gi, &mut ok, buf.as_mut_ptr(), buf.len() as libc::c_ulong) == 0 { Ok(ok) }
+    else { Err(CStr::from_ptr(buf.as_ptr()).to_string_lossy().into_owned()) }
+}
+fn engine_error(stage: &str, e: String) -> String {
+    note(&format!("[сбой] движок сообщил об ошибке ({stage}): {e}"));
+    format!("Движок сообщил: {e}")
+}
+
 // The core's log messages: the C helper (log_shim.c) fills in the values and calls ee_log_line.
 extern "C" { fn ee_core_log(level: u32, fmt: *const c_char, ...); }
 
@@ -421,25 +587,30 @@ pub unsafe extern "C" fn ee_log_line(level: u32, text: *const c_char) {
     let t = CStr::from_ptr(text).to_string_lossy().trim_end().to_string();
     let mut last = LOG_LAST.lock().unwrap();
     if last.0 == t { last.1 += 1; return; }
-    if last.1 > 0 { log_line(&format!("[ppsspp] …(повторилось ещё {} раз)", last.1)); }
+    if last.1 > 0 { log_line(&format!("[{}] …(повторилось ещё {} раз)", tag(), last.1)); }
     *last = (t.clone(), 0);
     drop(last);
-    log_line(&format!("[ppsspp] {t}"));
+    log_line(&format!("[{}] {t}", tag()));
 }
 
 static LOG_LAST: Mutex<(String, u32)> = Mutex::new((String::new(), 0));
+/// Name of the running engine, used as the tag of its own log lines: [ppsspp], [play], [pcee2].
+static ENGINE_TAG: Mutex<String> = Mutex::new(String::new());
+fn tag() -> String { let t = ENGINE_TAG.lock().unwrap(); if t.is_empty() { "core".into() } else { t.clone() } }
 
 /// Writes the pending "repeated N more times" line before our own notes, so the order stays right.
 fn flush_repeats() {
     let mut last = LOG_LAST.lock().unwrap();
-    if last.1 > 0 { log_line(&format!("[ppsspp] …(повторилось ещё {} раз)", last.1)); }
+    if last.1 > 0 { log_line(&format!("[{}] …(повторилось ещё {} раз)", tag(), last.1)); }
     *last = (String::new(), 0);
 }
 
 unsafe fn set_hw_render(cb: *mut HwRender) -> bool {
     if !gl::AVAILABLE { return false; }
     let cb = &mut *cb;
-    if cb.context_type != HW_OPENGL_CORE && cb.context_type != HW_OPENGL { return false; }
+    let kind = match cb.context_type { 1 => "OpenGL 2", 3 => "OpenGL core", 2 => "OpenGL ES 2", 4 => "OpenGL ES 3", 6 => "Vulkan", 7 => "Direct3D 11", 8 => "Direct3D 10", 9 => "Direct3D 12", 10 => "Direct3D 9", 5 => "OpenGL ES (версия)", _ => "неизвестно" };
+    note(&format!("ядро просит видеокарту: {kind} {}.{}", cb.version_major, cb.version_minor));
+    if cb.context_type != HW_OPENGL_CORE && cb.context_type != HW_OPENGL { note("такой способ рисования мы пока не умеем — отказываю"); return false; }
     let ctx = match gl::Ctx::create(cb.context_type == HW_OPENGL_CORE) { Ok(c) => c, Err(e) => { eprintln!("GL: {e}"); return false; } };
     cb.get_current_framebuffer = Some(cb_fbo);
     cb.get_proc_address = Some(gl::proc_address);
@@ -506,9 +677,12 @@ unsafe extern "C" fn cb_state(port: u32, device: u32, index: u32, id: u32) -> i1
     match device & 0xff {
         DEV_JOYPAD => {
             let b = sh.buttons.load(Ordering::Relaxed);
-            if id == ID_MASK { (b & 0xffff) as i16 } else if id < 16 { ((b >> id) & 1) as i16 } else { 0 }
+            if id == ID_MASK { (b & 0xffff) as u16 as i16 } else if id < 16 { ((b >> id) & 1) as i16 } else { 0 }
         }
         DEV_ANALOG if index == 0 => match id { 0 => sh.ax.load(Ordering::Relaxed) as i16, 1 => sh.ay.load(Ordering::Relaxed) as i16, _ => 0 },
+        DEV_ANALOG if index == 1 => match id { 0 => sh.rx.load(Ordering::Relaxed) as i16, 1 => sh.ry.load(Ordering::Relaxed) as i16, _ => 0 },
+        // pressure-sensitive buttons (PS2 asks how hard L2/R2 etc. are pressed): pressed = full force
+        DEV_ANALOG if index == 2 => if id < 16 && (sh.buttons.load(Ordering::Relaxed) >> id) & 1 == 1 { 0x7fff } else { 0 },
         _ => 0,
     }
 }

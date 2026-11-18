@@ -113,12 +113,22 @@ kbd{font:700 13px Inter,sans-serif;padding:3px 9px;border-radius:6px;border:1.5p
 .a2hs span{color:var(--g3);font-size:13px;line-height:1.45}
 .a2hs button{position:absolute;top:8px;right:8px;width:32px;height:32px;border:0;background:none;font-size:16px;color:var(--g3);cursor:pointer}
 body{padding-top:env(safe-area-inset-top)}
-/* карточка: обложка фиксированной ширины, по высоте тянется ровно до низа правой колонки (до кнопок) */
+/* обложка всегда одного размера (как коробка игры, 3:4), выровнена по верху — на карточке, на экране запуска, у любой системы */
 @media (min-width:761px){
-  .dwrap{align-items:stretch}
-  .cover.big{width:380px;flex:none;aspect-ratio:auto;align-self:stretch;min-height:380px}
-  .dinfo{max-width:620px}
+  .dwrap{align-items:flex-start}
+  .cover.big{width:340px;flex:none;aspect-ratio:3/4;align-self:flex-start}
+  .dinfo{max-width:680px}
 }
+/* экран запуска: всё в один экран — название не длиннее двух строк, клавиши в две колонки */
+.launch .dinfo{gap:12px}
+.launch .dinfo h1{font-size:30px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.launch .ctrl{gap:10px;padding:14px 16px}
+.ctrl2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start}
+.ctrl2 .face{margin:0 0 8px}
+.ctrl2 .face.sm{grid-template-columns:repeat(4,1fr)}
+.launch .krow{gap:10px}
+.launch .krow b{display:flex;gap:4px;flex-wrap:nowrap}
+@media (max-width:760px){ .ctrl2{grid-template-columns:1fr} }
 
 .ctrl{display:flex;flex-direction:column;gap:14px;padding:16px 18px;border:1.5px solid var(--g2);border-radius:12px;background:#fff}
 .krow{display:flex;justify-content:space-between;align-items:center;padding:4px 0;font-size:14px}
@@ -126,4 +136,10 @@ body{padding-top:env(safe-area-inset-top)}
 .face{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:8px 0}
 .fb{display:flex;flex-direction:column;align-items:center;gap:6px;padding:10px 4px;border-radius:10px;background:var(--g1)}
 .fb i{font-style:normal;font-size:22px;font-weight:700;line-height:1}
+/* smaller tiles for shoulder and service buttons: L1 R1 … Start Select — everything fits one screen */
+.face.sm{grid-template-columns:repeat(auto-fill,minmax(70px,1fr));margin:0}
+.face.sm .fb{padding:7px 4px;gap:5px}
+.face.sm .fb i{font-size:13px;font-weight:600;color:var(--g3)}
+.altlink{background:none;border:0;padding:0;font:inherit;font-size:14px;color:var(--g3);text-decoration:underline;cursor:pointer}
+.altlink:hover{color:var(--ink,#1f1f1f)}
 .gpnote{display:flex;gap:10px;align-items:center;font-size:13px;color:var(--g3)}

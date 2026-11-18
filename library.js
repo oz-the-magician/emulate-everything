@@ -100,7 +100,7 @@ const LIB = {
     const old = IS_APP ? (await STORE.all()).find(x => x.id === id) : await STORE.get(id);
     const item = Object.assign({}, old || {}, { id, name: file.name, title: old ? old.title : cleanTitle(file.name), size: file.size,
       sys: old ? old.sys : guessSys(file.name), added: old ? old.added : Date.now(), played: Date.now() });
-    if (!old) { const d = await sniffDisc(file); if (d) item.sys = d; }
+    if (!old || (/\.(iso|bin|img)$/i.test(file.name) && !['PSP', 'PS2'].includes(old.sys))) { const d = await sniffDisc(file); if (d) item.sys = d; }
     await STORE.addFile(item, file); return item;
   },
   async patch(id, fields) { const it = IS_APP ? (await STORE.all()).find(x => x.id === id) : await STORE.get(id); if (!it) return; await STORE.patch(it, fields); return it; },
@@ -128,9 +128,8 @@ async function makeCover(file) {
 const NATIVE_ENGINE = { PSP: "ppsspp" };
 // Looks at a small piece of a disc image to tell PSP apart (the image is never read whole)
 async function sniffDisc(file) {
-  if (!/\.iso$/i.test(file.name) || file.size < 0x8100) return null;
-  const t = new TextDecoder('latin1').decode(await file.slice(0x8000, 0x8100).arrayBuffer());
-  return /PSP GAME/.test(t) ? 'PSP' : null;
+  if (!/\.(iso|bin|img)$/i.test(file.name) || file.size < 0x8100) return null;
+  try { const s = await discSystem(file); return s === 'PSP' || s === 'PS2' ? s : null; } catch (e) { return null; } // only PSP / PS2 are stored from the disc; PS1 keeps the usual path
 }
 
 // Reads only the list of files at the end of a zip (central directory) — no unpacking
@@ -242,6 +241,8 @@ const verdictFromList = list => {
   if (list.some(x => /\.(jso|dax)$/i.test(x.name))) return { kind: 'unsupported', msg: 'В&nbsp;архиве образ PSP в&nbsp;формате JSO или DAX&nbsp;— его движок не&nbsp;открывает. Перепакуйте его в&nbsp;.iso или .cso (например, программой UMDGen) и&nbsp;бросьте снова.' };
   if (list.some(x => /\.ecm$/i.test(x.name))) return { kind: 'unsupported', msg: 'В&nbsp;архиве образ в&nbsp;формате ECM. Сначала раскодируйте его в&nbsp;.bin программой unecm, потом бросьте .bin и&nbsp;.cue.' };
   if (list.some(x => DISC_RE.test(x.name) && x.size > BIG_DISC)) return { kind: 'heavy', sys: 'PS2 или PSP', archive: true };
+  // a CD-sized image: PS1, Sega CD … or a PS2 CD. Only the app can tell (it unpacks and looks inside)
+  if (list.some(x => /\.(bin|img|iso)$/i.test(x.name) && x.size > 100 * 1024 * 1024)) return { kind: 'cd-archive' };
   return null;
 };
 // Looks at a file before it goes to the library. Returns null (ordinary game) or

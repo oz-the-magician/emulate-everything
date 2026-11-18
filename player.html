@@ -157,7 +157,10 @@ function dlog(msg, lv) {
   const div = document.createElement('div'); if (lv) div.className = 'lv-' + lv; div.textContent = line; el.appendChild(div); el.scrollTop = el.scrollHeight;
 }
 ['log','info','warn','error'].forEach(k => { const o = console[k].bind(console);
-  console[k] = (...a) => { o(...a); try { if (String(a[0]).includes('Failed to start game')) setTimeout(()=>{ const h=$('gHint'); if(h){ h.textContent='Игра не запустилась. Возможно, файл повреждён или выбрана не та приставка. Нажмите «Выйти» и попробуйте другую.'; h.style.color='#c0392b'; } },0); dlog('console.' + k + ': ' + a.map(x => typeof x === 'string' ? x : (x && x.message) || JSON.stringify(x)).join(' '), k==='error'?'err':k==='warn'?'warn':''); } catch(e){} }; });
+  console[k] = (...a) => { o(...a); try { const m0 = a.map(x => typeof x === 'string' ? x : '').join(' ');
+      // the engine could not open the file: it then shows its own service menu (RetroArch) instead of the game — hide it
+      if (/Failed to load content|Content loading failed|failed to load game/i.test(m0)) setTimeout(()=>{ const b=$('gameBox'); if(b) b.style.visibility='hidden'; const h=$('gHint'); if(h){ h.innerHTML='<b style="font-size:20px">Игра не&nbsp;запустилась</b><br>Эта приставка не&nbsp;смогла открыть файл. Возможно, выбрана не&nbsp;та приставка или&nbsp;файл повреждён. Нажмите «В&nbsp;библиотеку» и&nbsp;попробуйте другую.'; h.style.color='#c0392b'; } try { EJS_emulator.pause && EJS_emulator.pause(); } catch(e){} },0);
+      if (String(a[0]).includes('Failed to start game')) setTimeout(()=>{ const h=$('gHint'); if(h){ h.textContent='Игра не запустилась. Возможно, файл повреждён или выбрана не та приставка. Нажмите «Выйти» и попробуйте другую.'; h.style.color='#c0392b'; } },0); dlog('console.' + k + ': ' + a.map(x => typeof x === 'string' ? x : (x && x.message) || JSON.stringify(x)).join(' '), k==='error'?'err':k==='warn'?'warn':''); } catch(e){} }; });
 window.addEventListener('error', e => {
   if (e.target && e.target !== window && (e.target.src || e.target.href)) dlog('НЕ ЗАГРУЗИЛСЯ ресурс: ' + (e.target.src || e.target.href), 'err');
   else dlog('ОШИБКА: ' + e.message + ' (' + (e.filename||'') + ':' + (e.lineno||'') + ')', 'err');

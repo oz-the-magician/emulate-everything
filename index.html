@@ -118,7 +118,7 @@ function renderGame(id) {
         <label class="chk"><input type="checkbox" id="dCompat" ${g.compat ? 'checked' : ''}> Режим совместимости&nbsp;— если есть звук, но&nbsp;нет картинки</label>
         <hr><div class="facts">${rows.map(([a, b]) => `<span class="muted">${a}</span><b>${b}</b>`).join('')}</div>
         <div class="acts">${LIB.isApp ? `<button class="btn" id="dReveal">Показать в&nbsp;Finder</button>` : ''}<button class="btn dsec" data-del="${encodeURIComponent(g.id)}">${ic('trash-2', 18)}Удалить из&nbsp;библиотеки</button></div></div></div></div>`;
-  $('dPlay').onclick = () => NATIVE_ENGINE[g.sys] ? (LIB.isApp ? location.hash = '#launch/' + encodeURIComponent(g.id) : playNative(g)) : /PS2|Большой образ/.test(g.sys || '') ? toast('Игры PS2 появятся следующим шагом&nbsp;— движок PS2 ещё не&nbsp;подключён.') : open(g.id);
+  $('dPlay').onclick = () => launchSys(g) ? (LIB.isApp ? location.hash = '#launch/' + encodeURIComponent(g.id) : playNative(g)) : open(g.id);
   if ($('dCont')) $('dCont').onclick = () => open(g.id, true);
   if ($('dReveal')) $('dReveal').onclick = () => LIB.reveal(g.id);
   $('dCompat').onchange = e => LIB.patch(g.id, { compat: e.target.checked });
@@ -170,33 +170,46 @@ function pollPad() {
 const NATIVE_KEYS = {
   PSP: { pad: [['Стик (ходьба)', ['↑', '↓', '←', '→']], ['Крестовина', ['I', 'K', 'J', 'L']]],
          face: [['×', 'Z'], ['○', 'X'], ['□', 'A'], ['△', 'S']],
-         rest: [['L', 'Q'], ['R', 'W'], ['Start', 'Пробел'], ['Select', 'V'], ['Ускорить', 'Tab']] }
+         rest: [['L', 'Q'], ['R', 'W'], ['Start', 'Пробел'], ['Select', 'V'], ['Ускорить', 'Tab']] },
+  PS2: { pad: [['Левый стик', ['W', 'A', 'S', 'D']], ['Правый стик', ['↑', '↓', '←', '→']], ['Крестовина', ['T', 'F', 'G', 'H']]],
+         face: [['×', 'K'], ['○', 'L'], ['□', 'J'], ['△', 'I']],
+         rest: [['L1', 'Q'], ['R1', 'E'], ['L2', '1'], ['R2', '3'], ['L3', 'Z'], ['R3', 'X'], ['Шагом', 'C'], ['Start', 'Enter'], ['Select', 'V'], ['Ускорить', 'Tab']] }
 };
+// Which native system a game belongs to: PSP, PS2 (also big discs not recognised exactly — in practice PS2), or none
+function launchSys(g) {
+  if (NATIVE_ENGINE[g.sys]) return g.sys;
+  return /PS2|Большой образ/.test(g.sys || '') ? 'PS2' : null;
+}
+// Built-in engines per system: the first one is used by «Играть», the others are offered as a test link
+const CORE_ENGINES = { PSP: [['ppsspp', 'PPSSPP']], PS2: [['pcee2', 'PCEE2'], ['play', 'Play!']] };
 function renderLaunch(id) {
   const g = games.find(x => x.id === id);
   if (!g) { location.hash = '#library'; return; }
-  const k = NATIVE_KEYS[g.sys] || NATIVE_KEYS.PSP, kb = a => a.map(x => `<kbd>${x}</kbd>`).join(' ');
-  $('view').innerHTML = `<div class="detail">
+  const sys = launchSys(g) || 'PSP', ps2 = sys === 'PS2', engines = CORE_ENGINES[sys] || CORE_ENGINES.PSP;
+  const k = NATIVE_KEYS[sys] || NATIVE_KEYS.PSP, kb = a => a.map(x => `<kbd>${x}</kbd>`).join(' ');
+  $('view').innerHTML = `<div class="detail launch">
     <a class="back" href="#game/${encodeURIComponent(g.id)}">← ${g.title}</a>
     <div class="dwrap"><div class="cover big"${coverStyle(g)}><em>${g.sys}</em></div>
       <div class="dinfo"><h1>${g.title}</h1><div class="muted" style="font-size:16px">${g.sys} · игра откроется на&nbsp;весь экран</div>
         <div class="ctrl">
-          <div><p class="label">Клавиатура</p>
-            ${k.pad.map(([a, b]) => `<div class="krow"><span>${a}</span><b>${kb(b)}</b></div>`).join('')}
-            <div class="face">${k.face.map(([s, key]) => `<div class="fb"><i>${s}</i><kbd>${key}</kbd></div>`).join('')}</div>
-            ${k.rest.map(([a, b]) => `<div class="krow"><span>${a}</span><b>${kb([b])}</b></div>`).join('')}</div>
+          <div><p class="label">Клавиатура</p><div class="ctrl2">
+            <div>${[...k.pad, ...k.rest.filter(([a]) => a === 'Ускорить').map(([a, b]) => [a, [b]])].map(([a, b]) => `<div class="krow"><span>${a}</span><b>${kb(b)}</b></div>`).join('')}</div>
+            <div><div class="face">${k.face.map(([s, key]) => `<div class="fb"><i>${s}</i><kbd>${key}</kbd></div>`).join('')}</div>
+            <div class="face sm">${k.rest.filter(([a]) => a !== 'Ускорить').map(([s, key]) => `<div class="fb"><i>${s}</i><kbd>${key}</kbd></div>`).join('')}</div></div></div></div>
           <div class="gpnote">${ic('gamepad-2', 22)}<span>Геймпад подключится сам&nbsp;— просто нажмите на&nbsp;нём кнопку в&nbsp;игре.</span></div>
         </div>
-        <div class="acts"><button class="btn pri big" id="goCore">${ic('play', 20)}Начать</button><button class="btn" id="goNative">Старый способ: PPSSPP отдельно</button></div>
+        <div class="acts" style="align-items:center"><button class="btn pri big" data-core="${engines[0][0]}">${ic('play', 20)}Играть</button>
+          ${engines.slice(1).map(([e, n]) => `<button class="altlink" data-core="${e}">Другой движок (проверка): ${n}</button>`).join('')}
+          ${ps2 ? '' : `<button class="altlink" id="goNative">Старый способ: PPSSPP отдельно</button>`}</div>
         <p class="muted" style="margin:0;font-size:14px" id="nState"><kbd>Esc</kbd> — меню: продолжить или&nbsp;выйти из&nbsp;игры</p>
       </div></div></div>`;
   // path B (test): the engine draws inside our own window, our own pause menu and hints
-  $('goCore').onclick = async () => {
+  document.querySelectorAll('[data-core]').forEach(b => b.onclick = async () => {
     const legend = [...k.pad.map(([a, b]) => a + '=' + b.join(' ')), ...k.face.map(([a, b]) => a + '=' + b), ...k.rest.map(([a, b]) => a + '=' + b), 'Меню=Esc'].join('|');
     await LIB.patch(g.id, { played: Date.now(), launched: Date.now() });
-    location.href = 'core-player.html?' + new URLSearchParams({ engine: NATIVE_ENGINE[g.sys], rel: g.gameFile, id: g.id, title: g.title, l: legend });
-  };
-  $('goNative').onclick = async () => {
+    location.href = 'core-player.html?' + new URLSearchParams({ engine: b.dataset.core, sys, rel: g.gameFile, id: g.id, title: g.title, l: legend });
+  });
+  if ($('goNative')) $('goNative').onclick = async () => {
     $('goNative').disabled = true;
     try {
       const legend = [...k.pad.map(([a, b]) => a + '=' + b.join(' ')), ...k.face.map(([a, b]) => a + '=' + b), ...k.rest.map(([a, b]) => a + '=' + b), 'Пауза=Esc', 'Выход=⌘ Q'].join('|');
@@ -243,9 +256,10 @@ function heavyDialog(f, h) {
 // Desktop app: archives with disc images are unpacked into the Games folder, the archive goes to the Trash
 async function unpackInApp(item, h) {
   if (!h.archive) return null;
-  toast('Распаковываю архив…');
+  if (!h.onlyPs2) toast('Распаковываю архив…'); else toast('Проверяю диск в&nbsp;архиве…');
   try {
-    const r = await window.__TAURI__.core.invoke('extract_game', { rel: item.gameFile });
+    const r = await window.__TAURI__.core.invoke('extract_game', { rel: item.gameFile, onlyPs2: !!h.onlyPs2 });
+    if (h.onlyPs2 && r.sys !== 'PS2') return null; // not a PS2 disc: the archive stays as it was
     const it = await LIB.patch(item.id, { gameFile: r.rel, size: r.size, sys: r.sys || h.sys, name: r.rel.split('/').pop() });
     toast('Готово: архив распакован.');
     return it;
@@ -262,7 +276,9 @@ async function addFiles(files) {
     const r = await inspectFile(f);
     if (r && r.kind === 'password') { infoDialog('Архив с&nbsp;паролем', `«${f.name}» защищён паролем, и&nbsp;мы не&nbsp;можем заглянуть внутрь. Распакуйте его программой для архивов (на&nbsp;Mac подойдёт «The Unarchiver» или Keka), введите пароль, а&nbsp;потом бросьте сюда то, что внутри&nbsp;— или пересоберите архив без пароля.`); continue; }
     if (r && r.kind === 'unsupported') { infoDialog('Этот формат пока не&nbsp;открывается', r.msg); continue; }
-    const h = r && r.kind === 'heavy' ? r : null;
+    let h = r && r.kind === 'heavy' ? r : null;
+    // app: a CD image inside an archive may be a PS2 CD — unpacked and checked inside (kept as is if it isn't)
+    if (!h && LIB.isApp && r && r.kind === 'cd-archive') h = { kind: 'heavy', sys: null, archive: true, onlyPs2: true };
     if (h && !LIB.isApp) { heavyDialog(f, h); continue; }
     kept.push({ f, h });
   }

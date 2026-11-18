@@ -53,6 +53,10 @@ const invoke = (c, a) => T.core.invoke(c, a);
 const qs = new URLSearchParams(location.search);
 const ID = qs.get('id') || '', REL = qs.get('rel') || '', ENGINE = qs.get('engine') || 'ppsspp';
 const $ = id => document.getElementById(id);
+// notes from this page go into the engine log (Documents/Emulate Everything/engine-log.txt)
+const plog = t => { try { invoke('core_log', { text: String(t) }).catch(() => {}); } catch (e) {} };
+addEventListener('error', e => plog('ошибка на странице: ' + e.message + ' (' + (e.filename || '').split('/').pop() + ':' + e.lineno + ')'));
+addEventListener('unhandledrejection', e => plog('ошибка на странице: ' + (e.reason && e.reason.message || e.reason)));
 let paused = false; // declared early: the input loop reads it
 const scr = $('scr'), ctx = scr.getContext('2d', { alpha: false });
 $('pTitle').textContent = qs.get('title') || 'Пауза';
@@ -76,16 +80,22 @@ function fit() {
 }
 addEventListener('resize', fit); fit();
 
-let seq = 0, running = false;
+let seq = 0, running = false, seenPicture = false; // seenPicture: at least one frame that isn't all black
 async function pull() {
   if (!running) return;
   try {
     const buf = await invoke('core_frame', { seq });
     if (buf && buf.byteLength > 12) {
       const dv = new DataView(buf), w = dv.getUint32(0, true), h = dv.getUint32(4, true);
+      if (seq === 0) plog(`первая картинка на экране: ${w}×${h}`);
       seq = dv.getUint32(8, true);
       if (scr.width !== w || scr.height !== h) { scr.width = w; scr.height = h; }
-      ctx.putImageData(new ImageData(new Uint8ClampedArray(buf, 12, w * h * 4), w, h), 0, 0);
+      const px = new Uint8ClampedArray(buf, 12, w * h * 4);
+      if (!seenPicture) { // look at ~2000 points of the frame: anything brighter than near-black?
+        const step = Math.max(4, Math.floor(px.length / 2000) & ~3);
+        for (let i = 0; i < px.length; i += step) if (px[i] > 12 || px[i + 1] > 12 || px[i + 2] > 12) { seenPicture = true; plog('в кадре появилось изображение (не чёрный экран)'); break; }
+      }
+      ctx.putImageData(new ImageData(px, w, h), 0, 0);
     }
   } catch (e) {}
   requestAnimationFrame(pull);
@@ -93,33 +103,56 @@ async function pull() {
 
 // ---- keys → PSP buttons (RetroPad numbers; PPSSPP: B = ×, A = ○, Y = □, X = △) ----
 // e.code = the physical key, so it works with the Russian layout too
-const RP = { B: 0, Y: 1, SELECT: 2, START: 3, UP: 4, DOWN: 5, LEFT: 6, RIGHT: 7, A: 8, X: 9, L: 10, R: 11 };
+// PS2 (Play!, PCEE2) uses the same RetroPad, plus L2/R2, L3/R3 and the right stick
+const RP = { B: 0, Y: 1, SELECT: 2, START: 3, UP: 4, DOWN: 5, LEFT: 6, RIGHT: 7, A: 8, X: 9, L: 10, R: 11, L2: 12, R2: 13, L3: 14, R3: 15 };
 const KEYS = { KeyZ: RP.B, KeyX: RP.A, KeyA: RP.Y, KeyS: RP.X, KeyQ: RP.L, KeyW: RP.R, Space: RP.START, KeyV: RP.SELECT,
-               KeyI: RP.UP, KeyK: RP.DOWN, KeyJ: RP.LEFT, KeyL: RP.RIGHT };
+               KeyI: RP.UP, KeyK: RP.DOWN, KeyJ: RP.LEFT, KeyL: RP.RIGHT,
+               KeyE: RP.L2, KeyR: RP.R2, KeyC: RP.L3, KeyB: RP.R3 };
 const STICK = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
+const RSTICK = { KeyT: [0, -1], KeyG: [0, 1], KeyF: [-1, 0], KeyH: [1, 0] };
+if (qs.get('sys') === 'PS2') { aspect = 4 / 3; fit(); }
+// PS2 «две руки»: left hand = left stick (WASD), shoulders, D-pad; right hand = face buttons (IJKL diamond) + camera (arrows)
+const PS2 = qs.get('sys') === 'PS2';
+if (PS2) {
+  for (const k in KEYS) delete KEYS[k]; for (const k in STICK) delete STICK[k]; for (const k in RSTICK) delete RSTICK[k];
+  Object.assign(KEYS, { KeyK: RP.B, Space: RP.B, KeyL: RP.A, KeyJ: RP.Y, KeyI: RP.X,
+    KeyQ: RP.L, KeyE: RP.R, Digit1: RP.L2, Digit3: RP.R2, KeyZ: RP.L3, KeyX: RP.R3,
+    Enter: RP.START, KeyV: RP.SELECT, KeyT: RP.UP, KeyG: RP.DOWN, KeyF: RP.LEFT, KeyH: RP.RIGHT });
+  Object.assign(STICK, { KeyW: [0, -1], KeyS: [0, 1], KeyA: [-1, 0], KeyD: [1, 0] });
+  Object.assign(RSTICK, { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] });
+}
 const held = new Set();
 let last = '';
 function send() {
-  let b = 0, x = 0, y = 0, fast = false;
+  let b = 0, x = 0, y = 0, rx = 0, ry = 0, fast = false;
   if (!paused) {
-    for (const k of held) { if (k in KEYS) b |= 1 << KEYS[k]; if (STICK[k]) { x += STICK[k][0]; y += STICK[k][1]; } if (k === 'Tab') fast = true; }
-    const p = pad(); b |= p.b; x += p.x; y += p.y;
+    for (const k of held) {
+      if (k in KEYS) b |= 1 << KEYS[k];
+      if (STICK[k]) { x += STICK[k][0]; y += STICK[k][1]; }
+      if (RSTICK[k]) { rx += RSTICK[k][0]; ry += RSTICK[k][1]; }
+      if (k === 'Tab') fast = true;
+    }
+    if (PS2 && held.has('KeyC')) { x *= 0.5; y *= 0.5; } // «шагом»: stick tilted halfway
+    const p = pad(); b |= p.b; x += p.x; y += p.y; rx += p.rx; ry += p.ry;
   }
-  const s = [b, Math.round(Math.max(-1, Math.min(1, x)) * 32767), Math.round(Math.max(-1, Math.min(1, y)) * 32767), fast];
+  const v = n => Math.round(Math.max(-1, Math.min(1, n)) * 32767);
+  const s = [b, v(x), v(y), v(rx), v(ry), fast];
   const key = s.join();
   if (key === last) return;
   last = key;
-  invoke('core_input', { buttons: s[0], ax: s[1], ay: s[2], fast: s[3] }).catch(() => {});
+  invoke('core_input', { buttons: s[0], ax: s[1], ay: s[2], rx: s[3], ry: s[4], fast: s[5] }).catch(() => {});
 }
-// gamepad (standard layout): ✕ ○ □ △ / shoulders / select start / D-pad / left stick
-const PADMAP = [RP.B, RP.A, RP.Y, RP.X, RP.L, RP.R, -1, -1, RP.SELECT, RP.START, -1, -1, RP.UP, RP.DOWN, RP.LEFT, RP.RIGHT];
+// gamepad (standard layout): ✕ ○ □ △ / L1 R1 / L2 R2 / select start / L3 R3 / D-pad / both sticks
+const PADMAP = [RP.B, RP.A, RP.Y, RP.X, RP.L, RP.R, RP.L2, RP.R2, RP.SELECT, RP.START, RP.L3, RP.R3, RP.UP, RP.DOWN, RP.LEFT, RP.RIGHT];
 function pad() {
-  const r = { b: 0, x: 0, y: 0 };
+  const r = { b: 0, x: 0, y: 0, rx: 0, ry: 0 };
   for (const g of (navigator.getGamepads ? navigator.getGamepads() : [])) {
     if (!g) continue;
     g.buttons.forEach((bt, i) => { if (bt.pressed && PADMAP[i] >= 0) r.b |= 1 << PADMAP[i]; });
     const ax = g.axes[0] || 0, ay = g.axes[1] || 0;
     if (Math.hypot(ax, ay) > 0.2) { r.x += ax; r.y += ay; }
+    const bx = g.axes[2] || 0, by = g.axes[3] || 0;
+    if (Math.hypot(bx, by) > 0.2) { r.rx += bx; r.ry += by; }
   }
   return r;
 }
@@ -140,6 +173,7 @@ addEventListener('blur', () => { held.clear(); send(); }); // no stuck keys afte
 // ---- our pause menu ----
 function setPause(on) {
   if (!running) return;
+  plog(on ? 'пауза (Esc)' : 'продолжить');
   paused = on; held.clear(); send();
   invoke('core_pause', { on }).catch(() => {});
   $('pause').classList.toggle('on', on);
@@ -149,12 +183,14 @@ function setPause(on) {
 $('pGo').onclick = () => setPause(false);
 $('pExit').onclick = leave;
 async function leave() {
+  plog('выход из игры');
   running = false;
   try { await invoke('core_stop'); } catch (e) {}
   location.href = 'index.html#launch/' + encodeURIComponent(ID);
 }
 
 function fail(text) {
+  plog('показано сообщение «Игра не запустилась»: ' + String(text).replace(/&nbsp;/g, ' ').replace(/<[^>]+>/g, ''));
   running = false;
   $('msg').style.display = 'flex';
   $('msg').innerHTML = `<h2>Игра не&nbsp;запустилась</h2><p>${text}</p><button class="btn" id="back">Вернуться</button>`;
@@ -167,10 +203,13 @@ function fail(text) {
   if (!T) { fail('Этот экран работает только в&nbsp;приложении.'); return; }
   try {
     const r = await invoke('core_start', { engine: ENGINE, rel: REL });
+    plog(`страница: движок ${ENGINE} запущен, жду картинку`);
     if (r && r.aspect > 0) { aspect = r.aspect; fit(); }
   } catch (e) { fail(String(e)); return; }
   $('msg').style.display = 'none';
   running = true; pull(); stripShow();
+  // the engine runs but never draws (e.g. it couldn't set up its graphics): say so instead of a black screen
+  setTimeout(() => { plog(`проверка через 10 с: running=${running}, кадров получено: ${seq}, изображение было: ${seenPicture}`); if (running && !seenPicture) fail('Движок запустился, но&nbsp;не&nbsp;показывает картинку. Попробуйте другой движок&nbsp;— ссылка на&nbsp;экране запуска. Подробности в&nbsp;файле engine-log.txt в&nbsp;папке библиотеки.'); }, 10000);
   // if the engine stops by itself (crash, the game quits), say so instead of a frozen picture
   setInterval(async () => {
     if (!running) return;
