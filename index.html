@@ -75,7 +75,7 @@ function renderHome() {
 function renderLibrary() {
   if (!games.length) {
     $('view').innerHTML = `<div class="lib" style="flex-direction:column"><div class="empty"><div class="ico">${ic('library', 48, 1.5)}</div>
-      <b style="font-size:26px">Здесь будут ваши игры</b><span class="muted">Перетащите файл игры в&nbsp;это окно&nbsp;— он&nbsp;сам добавится в&nbsp;библиотеку.</span>
+      <b style="font-size:26px">Здесь будут ваши файлы</b><span class="muted">Перетащите файл игры в&nbsp;это окно&nbsp;— он&nbsp;сам добавится в&nbsp;библиотеку.</span>
       <button class="btn pri" data-pick>${ic('upload', 18)}Выбрать файл</button></div></div>`; return;
   }
   const counts = {}; games.forEach(g => { const s = g.sys || 'Не определено'; counts[s] = (counts[s] || 0) + 1; });
@@ -175,6 +175,62 @@ const NATIVE_KEYS = {
          face: [['×', 'K'], ['○', 'L'], ['□', 'J'], ['△', 'I']],
          rest: [['L1', 'Q'], ['R1', 'E'], ['L2', '1'], ['R2', '3'], ['L3', 'Z'], ['R3', 'X'], ['Шагом', 'C'], ['Start', 'Enter'], ['Select', 'V'], ['Ускорить', 'Tab']] }
 };
+// ---- controls for built-in engines: presets by genre (layer 2) + per-game reassignment (layer 3) ----
+// Each action → list of physical keys (e.code, so the Russian layout works too). core-player gets the final map.
+const CTL_ACTIONS = {
+  PS2: [
+    ['Левый стик', [['lu', '↑'], ['ll', '←'], ['ld', '↓'], ['lr', '→']]],
+    ['Правый стик', [['ru', '↑'], ['rl', '←'], ['rd', '↓'], ['rr', '→']]],
+    ['Крестовина', [['du', '↑'], ['dl', '←'], ['dd', '↓'], ['dr', '→']]],
+    ['face', [['x', '×'], ['o', '○'], ['sq', '□'], ['tr', '△']]],
+    ['rest', [['l1', 'L1'], ['r1', 'R1'], ['l2', 'L2'], ['r2', 'R2'], ['l3', 'L3'], ['r3', 'R3'], ['walk', 'Шагом'], ['start', 'Start'], ['select', 'Select'], ['fast', 'Ускорить']]],
+  ],
+  PSP: [
+    ['Стик', [['lu', '↑'], ['ll', '←'], ['ld', '↓'], ['lr', '→']]],
+    ['Крестовина', [['du', '↑'], ['dl', '←'], ['dd', '↓'], ['dr', '→']]],
+    ['face', [['x', '×'], ['o', '○'], ['sq', '□'], ['tr', '△']]],
+    ['rest', [['l1', 'L'], ['r1', 'R'], ['start', 'Start'], ['select', 'Select'], ['fast', 'Ускорить']]],
+  ],
+};
+const CTL_BASE_PS2 = { lu: ['KeyW'], ll: ['KeyA'], ld: ['KeyS'], lr: ['KeyD'], ru: ['ArrowUp'], rl: ['ArrowLeft'], rd: ['ArrowDown'], rr: ['ArrowRight'],
+  du: ['KeyT'], dl: ['KeyF'], dd: ['KeyG'], dr: ['KeyH'], x: ['KeyK', 'Space'], o: ['KeyL'], sq: ['KeyJ'], tr: ['KeyI'],
+  l1: ['KeyQ'], r1: ['KeyE'], l2: ['Digit1'], r2: ['Digit3'], l3: ['KeyZ'], r3: ['KeyX'], walk: ['KeyC'], start: ['Enter'], select: ['KeyV'], fast: ['Tab'] };
+const CTL_PRESETS = {
+  PS2: [
+    ['action', 'Экшен', 'ходьба WASD, камера стрелками', CTL_BASE_PS2],
+    // most older games move with the D-pad: WASD drives the D-pad and the left stick together
+    ['classic', 'Классика', 'WASD — и крестовина, и стик', Object.assign({}, CTL_BASE_PS2, { du: ['KeyW', 'KeyT'], dl: ['KeyA', 'KeyF'], dd: ['KeyS', 'KeyG'], dr: ['KeyD', 'KeyH'] })],
+    // racing: A/D steer, W = gas (×), S = brake (□); R2/L2 stay on 3/1 for games that use them
+    ['racing', 'Гонки', 'A/D — руль, W — газ, S — тормоз', Object.assign({}, CTL_BASE_PS2, { lu: [], ld: [], x: ['KeyW', 'KeyK', 'Space'], sq: ['KeyS', 'KeyJ'] })],
+  ],
+  PSP: [
+    ['standard', 'Обычная', '', { lu: ['ArrowUp'], ll: ['ArrowLeft'], ld: ['ArrowDown'], lr: ['ArrowRight'], du: ['KeyI'], dl: ['KeyJ'], dd: ['KeyK'], dr: ['KeyL'],
+      x: ['KeyZ'], o: ['KeyX'], sq: ['KeyA'], tr: ['KeyS'], l1: ['KeyQ'], r1: ['KeyW'], start: ['Space'], select: ['KeyV'], fast: ['Tab'] }],
+  ],
+};
+// Final map for a game: its preset, then the keys the player reassigned (a reassigned key is taken away from other actions)
+function ctlMap(g, sys) {
+  const c = g.ctl || {}, presets = CTL_PRESETS[sys] || CTL_PRESETS.PSP;
+  const p = presets.find(x => x[0] === c.preset) || presets[0];
+  const m = {}; for (const a in p[3]) m[a] = p[3][a].slice();
+  for (const [a, code] of Object.entries(c.over || {})) {
+    for (const b in m) m[b] = m[b].filter(k => k !== code);
+    m[a] = [code];
+  }
+  return { preset: p[0], map: m };
+}
+const CTL_NAMES = { Space: 'Пробел', Enter: 'Enter', Tab: 'Tab', ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', Backspace: '⌫', CapsLock: 'Caps',
+  Semicolon: ';', Quote: "'", Comma: ',', Period: '.', Slash: '/', Backslash: '\\', BracketLeft: '[', BracketRight: ']', Minus: '-', Equal: '=', Backquote: '`',
+  AltLeft: '⌥', AltRight: '⌥ п', ControlLeft: 'Ctrl', ControlRight: 'Ctrl п' };
+const ctlKey = code => CTL_NAMES[code] || code.replace(/^Key|^Digit|^Numpad/, '');
+// Keys that stay ours: Esc = pause, F1 = hints, ⌘ = system shortcuts; Shift sticks on some Macs
+const CTL_RESERVED = /^(Escape|F1|MetaLeft|MetaRight|ShiftLeft|ShiftRight)$/;
+// Hint strip text: "label=key key|…"
+function ctlLegend(sys, map) {
+  return CTL_ACTIONS[sys].flatMap(([grp, acts]) => grp === 'face' || grp === 'rest'
+    ? acts.filter(([a]) => map[a] && map[a].length).map(([a, l]) => l + '=' + map[a].map(ctlKey).join(' '))
+    : [grp + '=' + acts.map(([a]) => (map[a] || []).map(ctlKey)[0] || '—').join(' ')]).join('|') + '|Меню=Esc';
+}
 // Which native system a game belongs to: PSP, PS2 (also big discs not recognised exactly — in practice PS2), or none
 function launchSys(g) {
   if (NATIVE_ENGINE[g.sys]) return g.sys;
@@ -186,16 +242,22 @@ function renderLaunch(id) {
   const g = games.find(x => x.id === id);
   if (!g) { location.hash = '#library'; return; }
   const sys = launchSys(g) || 'PSP', ps2 = sys === 'PS2', engines = CORE_ENGINES[sys] || CORE_ENGINES.PSP;
-  const k = NATIVE_KEYS[sys] || NATIVE_KEYS.PSP, kb = a => a.map(x => `<kbd>${x}</kbd>`).join(' ');
+  const k = NATIVE_KEYS[sys] || NATIVE_KEYS.PSP;
+  const cm = ctlMap(g, sys), presets = CTL_PRESETS[sys] || CTL_PRESETS.PSP, over = (g.ctl && g.ctl.over) || {};
+  const kbtn = (a, l) => `<button type="button" class="kb${over[a] ? ' mine' : ''}" data-act="${a}" title="${l}: нажмите, затем новую клавишу">${(cm.map[a] || []).map(c => `<kbd>${ctlKey(c)}</kbd>`).join('') || '<kbd>—</kbd>'}</button>`;
   $('view').innerHTML = `<div class="detail launch">
     <a class="back" href="#game/${encodeURIComponent(g.id)}">← ${g.title}</a>
     <div class="dwrap"><div class="cover big"${coverStyle(g)}><em>${g.sys}</em></div>
       <div class="dinfo"><h1>${g.title}</h1><div class="muted" style="font-size:16px">${g.sys} · игра откроется на&nbsp;весь экран</div>
         <div class="ctrl">
-          <div><p class="label">Клавиатура</p><div class="ctrl2">
-            <div>${[...k.pad, ...k.rest.filter(([a]) => a === 'Ускорить').map(([a, b]) => [a, [b]])].map(([a, b]) => `<div class="krow"><span>${a}</span><b>${kb(b)}</b></div>`).join('')}</div>
-            <div><div class="face">${k.face.map(([s, key]) => `<div class="fb"><i>${s}</i><kbd>${key}</kbd></div>`).join('')}</div>
-            <div class="face sm">${k.rest.filter(([a]) => a !== 'Ускорить').map(([s, key]) => `<div class="fb"><i>${s}</i><kbd>${key}</kbd></div>`).join('')}</div></div></div></div>
+          <div><p class="label">Клавиатура</p>
+          ${presets.length > 1 ? `<div class="seg">${presets.map(([pid, name, hint]) => `<button data-preset="${pid}" class="${pid === cm.preset ? 'on' : ''}" title="${hint}">${name}</button>`).join('')}</div><p class="muted seghint">${presets.find(x => x[0] === cm.preset)[2]}</p>` : ''}
+          <div class="ctrl2">
+            <div>${CTL_ACTIONS[sys].filter(([grp]) => grp !== 'face' && grp !== 'rest').map(([grp, acts]) => `<div class="krow"><span>${grp}</span><b>${acts.map(([a, l]) => kbtn(a, l)).join('')}</b></div>`).join('')}
+              <div class="krow"><span>Ускорить</span><b>${kbtn('fast', 'Ускорить')}</b></div></div>
+            <div><div class="face">${CTL_ACTIONS[sys].find(x => x[0] === 'face')[1].map(([a, l]) => `<div class="fb"><i>${l}</i>${kbtn(a, l)}</div>`).join('')}</div>
+            <div class="face sm">${CTL_ACTIONS[sys].find(x => x[0] === 'rest')[1].filter(([a]) => a !== 'fast').map(([a, l]) => `<div class="fb"><i>${l}</i>${kbtn(a, l)}</div>`).join('')}</div></div></div>
+          <p class="muted khint">Нажмите на&nbsp;клавишу, чтобы поменять её только для&nbsp;этой игры.${Object.keys(over).length ? ' <button class="altlink" id="kReset">Сбросить мои клавиши</button>' : ''}</p></div>
           <div class="gpnote">${ic('gamepad-2', 22)}<span>Геймпад подключится сам&nbsp;— просто нажмите на&nbsp;нём кнопку в&nbsp;игре.</span></div>
         </div>
         <div class="acts" style="align-items:center"><button class="btn pri big" data-core="${engines[0][0]}">${ic('play', 20)}Играть</button>
@@ -205,9 +267,25 @@ function renderLaunch(id) {
       </div></div></div>`;
   // path B (test): the engine draws inside our own window, our own pause menu and hints
   document.querySelectorAll('[data-core]').forEach(b => b.onclick = async () => {
-    const legend = [...k.pad.map(([a, b]) => a + '=' + b.join(' ')), ...k.face.map(([a, b]) => a + '=' + b), ...k.rest.map(([a, b]) => a + '=' + b), 'Меню=Esc'].join('|');
+    const legend = ctlLegend(sys, cm.map);
     await LIB.patch(g.id, { played: Date.now(), launched: Date.now() });
-    location.href = 'core-player.html?' + new URLSearchParams({ engine: b.dataset.core, sys, rel: g.gameFile, id: g.id, title: g.title, l: legend });
+    location.href = 'core-player.html?' + new URLSearchParams({ engine: b.dataset.core, sys, rel: g.gameFile, id: g.id, title: g.title, l: legend, k: JSON.stringify(cm.map) });
+  });
+  // layer 2: genre preset; layer 3: click a key, then press the new one (only for this game)
+  const saveCtl = async ctl => { await LIB.patch(g.id, { ctl }); g.ctl = ctl; renderLaunch(id); };
+  document.querySelectorAll('[data-preset]').forEach(b => b.onclick = () => saveCtl({ preset: b.dataset.preset, over }));
+  if ($('kReset')) $('kReset').onclick = () => saveCtl({ preset: cm.preset, over: {} });
+  document.querySelectorAll('.kb').forEach(b => b.onclick = () => {
+    document.querySelectorAll('.kb.wait').forEach(x => { x.classList.remove('wait'); });
+    b.classList.add('wait'); b.innerHTML = '<kbd>нажмите…</kbd>';
+    const grab = e => {
+      e.preventDefault(); e.stopPropagation();
+      removeEventListener('keydown', grab, true);
+      if (e.code === 'Escape') { renderLaunch(id); return; }
+      if (CTL_RESERVED.test(e.code)) { toast('Эта клавиша занята: Esc&nbsp;— пауза, F1&nbsp;— подсказки, ⌘ и&nbsp;Shift не&nbsp;используем. Выберите другую.'); renderLaunch(id); return; }
+      saveCtl({ preset: cm.preset, over: Object.assign({}, over, { [b.dataset.act]: e.code }) });
+    };
+    addEventListener('keydown', grab, true);
   });
   if ($('goNative')) $('goNative').onclick = async () => {
     $('goNative').disabled = true;

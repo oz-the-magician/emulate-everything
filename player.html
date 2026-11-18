@@ -190,11 +190,11 @@ const SYSTEMS = {
   psx:      {name:'PlayStation',            engine:'ejs', core:'psx'},
   a2600:    {name:'Atari 2600',             engine:'ejs', core:'atari2600'},
   a7800:    {name:'Atari 7800',             engine:'ejs', core:'atari7800'},
-  lynx:     {name:'Atari Lynx',             engine:'ejs', core:'lynx'},
+  lynx:     {name:'Atari Lynx',             engine:'ejs', core:'lynx', bios:'lynx'},
   pce:      {name:'PC Engine',              engine:'ejs', core:'pce'},
   ngp:      {name:'Neo Geo Pocket',         engine:'ejs', core:'ngp'},
   ws:       {name:'WonderSwan',             engine:'ejs', core:'ws'},
-  coleco:   {name:'ColecoVision',           engine:'ejs', core:'coleco'},
+  coleco:   {name:'ColecoVision',           engine:'ejs', core:'coleco', bios:'coleco'},
   dos:      {name:'DOS',                    engine:'jsdos'},
   win16:    {name:'Windows 3.x',            engine:'none'},
   win32:    {name:'Windows 95 и новее',     engine:'none'},
@@ -373,7 +373,9 @@ function finalize(blob, name, bytes, res) {
 }
 
 // ---------- прошивки приставок (храним в браузере, один раз) ----------
-const BIOS_INFO = { segacd: {name:'Sega CD', hint:'файл прошивки Sega CD (обычно называется bios_CD_U.bin, bios_CD_E.bin или bios_CD_J.bin)', names:['bios_CD_U.bin','bios_CD_E.bin','bios_CD_J.bin']} };
+const BIOS_INFO = { segacd: {name:'Sega CD', hint:'файл прошивки Sega CD (обычно называется bios_CD_U.bin, bios_CD_E.bin или bios_CD_J.bin)', names:['bios_CD_U.bin','bios_CD_E.bin','bios_CD_J.bin']},
+  coleco: {name:'ColecoVision', hint:'файл прошивки ColecoVision (обычно называется colecovision.rom или coleco.rom)', names:['colecovision.rom','coleco.rom']},
+  lynx:   {name:'Atari Lynx', hint:'файл прошивки Atari Lynx (обычно называется lynxboot.img)', names:['lynxboot.img']} };
 function idb(){ return new Promise((ok,err)=>{ const r=indexedDB.open('ee-bios',1); r.onupgradeneeded=()=>r.result.createObjectStore('b'); r.onsuccess=()=>ok(r.result); r.onerror=()=>err(r.error); }); }
 async function biosGet(k){ const db=await idb(); return new Promise(ok=>{ const q=db.transaction('b').objectStore('b').get(k); q.onsuccess=()=>ok(q.result||null); q.onerror=()=>ok(null); }); }
 async function biosPut(k,v){ const db=await idb(); return new Promise(ok=>{ const t=db.transaction('b','readwrite'); t.objectStore('b').put(v,k); t.oncomplete=ok; }); }

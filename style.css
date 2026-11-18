@@ -143,3 +143,15 @@ body{padding-top:env(safe-area-inset-top)}
 .altlink{background:none;border:0;padding:0;font:inherit;font-size:14px;color:var(--g3);text-decoration:underline;cursor:pointer}
 .altlink:hover{color:var(--ink,#1f1f1f)}
 .gpnote{display:flex;gap:10px;align-items:center;font-size:13px;color:var(--g3)}
+
+/* launch screen: layout presets and reassignable keys */
+.seg{display:inline-flex;gap:2px;padding:3px;border-radius:10px;background:var(--g1);margin:0 0 4px}
+.seg button{border:0;background:none;font:inherit;font-size:14px;padding:6px 14px;border-radius:8px;cursor:pointer;color:var(--g3)}
+.seg button:hover{color:var(--ink,#1f1f1f)}
+.seg button.on{background:#fff;color:var(--ink,#1f1f1f);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.12)}
+.seghint{margin:0 0 10px;font-size:13px}
+.kb{border:0;background:none;padding:0;font:inherit;cursor:pointer;display:inline-flex;gap:3px;border-radius:6px}
+.kb:hover kbd{outline:2px solid var(--g3)}
+.kb.mine kbd{background:#e8f0fe}
+.kb.wait kbd{outline:2px solid #1a73e8;background:#e8f0fe}
+.khint{margin:6px 0 0;font-size:13px}
