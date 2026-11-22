@@ -176,6 +176,7 @@ static LOG_FD: AtomicI32 = AtomicI32::new(-1);
 /// Opens the log for one more launch. The file keeps the history of earlier launches (about the
 /// last 2 MB), each launch starts with a header line: time, engine, game.
 pub fn log_open(path: &std::path::Path, header: &str) {
+    LAST_ERR.lock().unwrap().clear();
     use std::os::fd::IntoRawFd;
     // keep the file small: when it grows past 2 MB, only its last 1.5 MB stay
     if let Ok(meta) = std::fs::metadata(path) {
@@ -251,6 +252,9 @@ pub fn page_note(text: &str) { log_line(&format!("[экран] {text}")); }
 /// A line from the Wine side into the engine log
 /// Opens the engine log if nothing has opened it yet in this run (notes from the page come before any game)
 pub fn ensure_log(path: &std::path::Path) { if LOG_FD.load(Ordering::SeqCst) < 0 { log_open(path, "приложение"); } }
+/// The last error-looking line programs printed since the last log_open (shown to the user when a program quits at once)
+static LAST_ERR: Mutex<String> = Mutex::new(String::new());
+pub fn last_err() -> String { LAST_ERR.lock().unwrap().clone() }
 pub fn wine_note(text: &str) { log_line(&format!("[wine] {text}")); }
 
 /// Local date and time for the launch header.
@@ -281,9 +285,19 @@ fn capture_output() {
             use std::io::BufRead;
             use std::os::fd::FromRawFd;
             let r = std::io::BufReader::new(std::fs::File::from_raw_fd(rd));
+            // MoltenVK's info block ("[mvk-info] …" plus tab-indented lines) is noise: skipped
+            let mut mvk = false;
             for line in r.split(b'\n').flatten() {
                 let t = String::from_utf8_lossy(&line).trim_end().to_string();
-                if !t.is_empty() { log_line(&format!("[вывод] {t}")); }
+                if t.starts_with("[mvk-info]") { mvk = true; continue; }
+                if mvk && t.starts_with('\t') { continue; }
+                mvk = false;
+                if t.is_empty() { continue; }
+                let low = t.to_lowercase();
+                if (low.contains("err:") || low.contains("error") || low.contains("failed")) && !low.contains("fixme") {
+                    *LAST_ERR.lock().unwrap() = t.trim().to_string();
+                }
+                log_line(&format!("[вывод] {t}"));
             }
         });
     });

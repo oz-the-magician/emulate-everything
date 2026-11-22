@@ -390,11 +390,15 @@ async function playNative(g) {
   } catch (e) { toast('Не&nbsp;получилось запустить: ' + e); }
 }
 // ---- Windows programs (desktop app, through Wine). Every item has its own Windows ("bottle").
-// g.win = { bottle, kind, cands, installed, exe, mode, desktop, size }
-const WIN_MODES = [['auto', 'Обычная', 'DirectX до 9 и OpenGL — большинство игр и программ до 2010 года'], ['dxmt', 'DirectX 11', 'через Metal (DXMT) — для игр и программ поновее, только Mac с M-процессором']];
+// g.win = { bottle, kind, cands, installed, exe, desktop, size }
 let winWait = null, winRunning = null;
 const inv = (...a) => window.__TAURI__.core.invoke(...a);
-function winState(t) { if ($('wState')) $('wState').innerHTML = t; }
+// The main button carries the state: idle «Запустить» · busy «…» with a spinner · «Запущено» while the window is open.
+// Messages go to a toast, so nothing on the screen moves.
+let winPhase = null;   // null | {id, text} busy step | {id, run:true, shown}
+const IS_MAC = /Mac/i.test(navigator.platform || navigator.userAgent);
+function winState(t, long) { if (t) toast(t, long ? 9000 : 5000); }
+function winBusy(g, text) { winPhase = text ? { id: g.id, text } : null; renderWinButtons(); }
 // Merges into what is stored now (the screen may hold an older copy of the item): only the given fields change
 async function winSave(g, fields) {
   const cur = (await LIB.all()).find(x => x.id === g.id);
@@ -404,11 +408,13 @@ async function winSave(g, fields) {
 // Runs something in the item's bottle and waits until everything there has closed
 function winRun(g, target, note) {
   const w = g.win || {};
-  const desk = w.desktop ? Math.min(1280, screen.availWidth - 80) + 'x' + Math.min(960, screen.availHeight - 120) : null;
+  // «Всё в одном окне» (Wine's virtual desktop) doesn't work with the Mac driver — only on other systems
+  const desk = w.desktop && !IS_MAC ? Math.min(1280, screen.availWidth - 80) + 'x' + Math.min(960, screen.availHeight - 120) : null;
   return new Promise(async (ok, no) => {
-    try { await inv('win_run', { id: g.id, target, mode: w.mode || 'auto', desktop: desk, title: g.title }); }
-    catch (e) { no(e); return; }
-    winRunning = g.id; winWait = ok; winState(note); renderWinButtons();
+    winPhase = { id: g.id, text: note || 'Запускаю…' }; renderWinButtons();
+    try { await inv('win_run', { id: g.id, target, desktop: desk, title: g.title }); }
+    catch (e) { winPhase = null; renderWinButtons(); no(e); return; }
+    winRunning = g.id; winWait = ok; renderWinButtons();
   });
 }
 function exeName(path) { return path.split('\\').pop(); }
@@ -439,8 +445,8 @@ async function winPlay(g) {
   try {
     let w = g.win || {};
     if (!w.bottle) {
-      winState('Готовлю Windows для&nbsp;этого файла. В&nbsp;первый раз&nbsp;— около минуты…');
-      $('wPlay').disabled = true;
+      winBusy(g, 'Готовлю Windows…');
+      winState('Готовлю Windows для&nbsp;этого файла. В&nbsp;первый раз&nbsp;— около минуты.');
       const r = await inv('win_prepare', { id: g.id, rel: g.gameFile });
       await winSave(g, { bottle: r.bottle, kind: r.kind, cands: r.exes });
       await winUpdateSize(g); w = g.win;
@@ -451,73 +457,89 @@ async function winPlay(g) {
       if (inst && !w.installed) {
         const go = await askDlg(w.kind === 'disc' ? 'Это диск с&nbsp;установкой' : 'Это установщик',
           `Сначала установим: откроется окно установки (${exeName(inst.path)}). Пройдите его как на&nbsp;Windows, путь установки оставьте как есть. Когда установщик закроется, мы&nbsp;найдём установленную программу.`, 'Установить', 'Отмена');
-        if (!go) { winState('Установка отменена.'); renderWinButtons(); return; }
-        await winRun(g, inst.path, 'Идёт установка в&nbsp;отдельном окне…');
+        if (!go) { winBusy(g, null); return; }
+        await winRun(g, inst.path, 'Идёт установка…');
         await winSave(g, { installed: true });
-        winState('Ищу установленную программу…');
+        winBusy(g, 'Ищу программу…');
         list = await inv('win_exes', { id: g.id });
         if (w.kind === 'disc') list = list.concat(w.cands.filter(x => !x.installer && !x.autorun));
         await winUpdateSize(g);
+      } else if (w.installed) {
+        // installed earlier, but the program wasn't chosen then: look in C: again
+        winBusy(g, 'Ищу программу…');
+        list = (await inv('win_exes', { id: g.id })).concat(list);
       }
       // the installer crashed or installed nothing: offer to unpack it without running (Inno Setup / GOG)
-      if (!list.length && inst && /^[CS]:/i.test(inst.path)) list = await winUnpack(g, inst, true);
-      if (!list.length) { winState('Не&nbsp;нашли программу для&nbsp;запуска. Если установка не&nbsp;закончилась, запустите её ещё раз.'); renderWinButtons(); return; }
+      if (!list.length && inst && inst.inno !== false && /^[CS]:/i.test(inst.path)) list = await winUnpack(g, inst, true);
+      if (!list.length && inst && w.installed && await askDlg('Программа не&nbsp;установлена',
+          'Установка была, но&nbsp;программы в&nbsp;Windows нет&nbsp;— похоже, установщик закрылся раньше времени. Запустить установку ещё раз?', 'Установить', 'Отмена')) {
+        await winSave(g, { installed: false, exe: null }); return winPlay(g);
+      }
+      if (!list.length) { winBusy(g, null); winState('Не&nbsp;нашли программу для&nbsp;запуска. Если установка не&nbsp;закончилась, запустите её ещё раз.', true); return; }
       const main = list.filter(x => !x.helper);
       const pick = main.length === 1 ? main[0] : await pickExe(g, list, 'Что запускать?', 'Нашли несколько программ. Выберите главную&nbsp;— обычно это файл с&nbsp;названием программы. Выбор запомним, поменять можно здесь же.');
-      if (!pick) { winState('Программа не&nbsp;выбрана.'); renderWinButtons(); return; }
+      if (!pick) { winBusy(g, null); return; }
       await winSave(g, { exe: pick.path });
       renderWinLaunch(g); return winPlay(g);
     }
     await LIB.patch(g.id, { played: Date.now(), launched: Date.now() });
-    await winRun(g, g.win.exe, `Файл запущен в&nbsp;отдельном окне. Закрыть&nbsp;— как обычно в&nbsp;самой программе или&nbsp;<kbd>⌘</kbd> <kbd>Q</kbd> в&nbsp;её окне.`);
+    await winRun(g, g.win.exe, 'Запускаю…');
   } catch (e) {
-    winState('Не&nbsp;получилось: ' + e + ' Подробности&nbsp;— в&nbsp;журнале engine-log.txt (Документы → Emulate Everything).');
-    if ($('wPlay')) $('wPlay').disabled = false;
+    winBusy(g, null);
+    winState('Не&nbsp;получилось: ' + e + ' Подробности&nbsp;— в&nbsp;журнале engine-log.txt (Документы → Emulate Everything).', true);
   }
 }
 // Unpacks an installer without running it (innoextract inside Wine); returns the programs found
 async function winUnpack(g, inst, ask) {
   if (ask && !await askDlg('Установщик не&nbsp;справился', 'Похоже, установка не&nbsp;прошла: программа не&nbsp;найдена. Можно достать файлы из&nbsp;установщика, не&nbsp;запуская его,&nbsp;— так работает с&nbsp;большинством установщиков, в&nbsp;том числе игр GOG.', 'Распаковать', 'Отмена')) return [];
-  winState('Распаковываю установщик без&nbsp;запуска… Это может занять несколько минут.');
-  if ($('wPlay')) $('wPlay').disabled = true;
+  winBusy(g, 'Распаковываю…');
+  winState('Распаковываю установщик без&nbsp;запуска. Это может занять несколько минут.');
   try {
     const list = await inv('win_unpack', { id: g.id, target: inst.path });
     await winSave(g, { installed: true, unpacked: true }); await winUpdateSize(g);
-    winState(list.length ? 'Распаковано.' : 'Распаковано, но&nbsp;программ внутри не&nbsp;нашли.');
+    if (!list.length) winState('Распаковано, но&nbsp;программ внутри не&nbsp;нашли.', true);
     return list;
-  } catch (e) { winState('Не&nbsp;получилось распаковать: ' + e); return []; }
-  finally { if ($('wPlay')) $('wPlay').disabled = false; }
+  } catch (e) {
+    winState('Не&nbsp;получилось распаковать: ' + e, true);
+    // not an Inno Setup installer: don't offer unpacking for it again
+    if (/Inno Setup/.test('' + e)) await winSave(g, { cands: (g.win.cands || []).map(x => x.path === inst.path ? Object.assign({}, x, { inno: false }) : x) });
+    return [];
+  }
+  finally { winBusy(g, null); }
 }
 function renderWinButtons() {
-  const run = winRunning && $('wPlay') && winRunning === $('wPlay').dataset.id;
-  if ($('wPlay')) $('wPlay').disabled = !!winRunning;
+  const b = $('wPlay'); if (!b) return;
+  const mine = winPhase && winPhase.id === b.dataset.id;
+  const run = winRunning && winRunning === b.dataset.id;
+  b.disabled = !!(winRunning || winPhase);
+  b.innerHTML = mine && winPhase.shown ? ic('check', 20) + 'Запущено'
+    : mine ? `<span class="spin" style="display:inline-flex">${ic('loader-circle', 20)}</span>${winPhase.text}`
+    : run ? ic('check', 20) + 'Запущено'
+    : ic('play', 20) + 'Запустить';
   if ($('wKill')) $('wKill').hidden = !run;
 }
 function renderWinLaunch(g) {
-  const w = g.win || {}, mode = w.mode || 'auto';
+  const w = g.win || {};
   $('view').innerHTML = cardShell(g, {
     sub: 'Windows · откроется в&nbsp;отдельном окне',
     mid: `<div class="ctrl">
           <div><p class="label">Что запускается</p>
             ${w.exe ? `<div class="krow"><b>${exeName(w.exe)}</b><span class="muted" style="font-size:13px;overflow-wrap:anywhere">${exeDir(w.exe)}</span></div>
-              <p class="khint"><button class="altlink" id="wOther">Выбрать другую программу</button>${w.installed || (w.cands || []).some(x => x.installer) ? ` · <button class="altlink" id="wReinst">Запустить установку ещё раз</button>` : ''}${(w.cands || []).some(x => x.installer && /^S:/i.test(x.path)) ? ` · <button class="altlink" id="wUnpack">Распаковать установщик без&nbsp;запуска</button>` : ''}</p>`
+              <p class="khint"><button class="altlink" id="wOther">Выбрать другую программу</button>${w.installed || (w.cands || []).some(x => x.installer) ? ` · <button class="altlink" id="wReinst">Запустить установку ещё раз</button>` : ''}${(w.cands || []).some(x => x.installer && x.inno !== false && /^S:/i.test(x.path)) ? ` · <button class="altlink" id="wUnpack">Распаковать установщик без&nbsp;запуска</button>` : ''}</p>`
+            : w.installed ? `<p class="muted" style="margin:0">Установка уже была, но&nbsp;программа ещё не&nbsp;выбрана&nbsp;— по&nbsp;кнопке «Запустить» поищем её ещё раз.</p>
+              <p class="khint"><button class="altlink" id="wReinst">Запустить установку ещё раз</button></p>`
             : `<p class="muted" style="margin:0">Определим при первом запуске: подготовим Windows, при&nbsp;необходимости установим и&nbsp;найдём программу.</p>`}</div>
-          <div><p class="label">Графика</p>
-            <div class="seg">${WIN_MODES.map(([m, n, h]) => `<button data-mode="${m}" class="${m === mode ? 'on' : ''}" title="${h}">${n}</button>`).join('')}</div>
-            <p class="muted seghint">${WIN_MODES.find(x => x[0] === mode)[2]}</p>
-            <label class="chk"><input type="checkbox" id="wDesk" ${w.desktop ? 'checked' : ''}> Всё в&nbsp;одном окне&nbsp;— для старых игр и&nbsp;программ, которые меняют разрешение экрана</label></div>
+          ${IS_MAC ? '' : `<div><label class="chk"><input type="checkbox" id="wDesk" ${w.desktop ? 'checked' : ''}> Всё в&nbsp;одном окне&nbsp;— для старых игр и&nbsp;программ, которые меняют разрешение экрана</label></div>`}
           <div class="gpnote">${ic('hard-drive', 22)}<span>Своя Windows: ${w.bottle ? fmtSize(w.size || 0) : 'ещё не&nbsp;создана'}, уйдёт в&nbsp;Корзину вместе с&nbsp;файлом.${w.bottle ? ` <button class="altlink" id="wShow">Открыть её папку</button>` : ''}</span></div>
         </div>`,
     acts: `<button class="btn pri big" id="wPlay" data-id="${g.id.replace(/"/g, '&quot;')}">${ic('play', 20)}Запустить</button>
           <button class="altlink" id="wKill" hidden>Закрыть принудительно</button>`,
-    after: `<p class="muted" style="margin:0;font-size:14px" id="wState">${winRunning === g.id ? 'Программа открыта в&nbsp;отдельном окне.' : ''}</p>`,
     line: notePanel('Управление', 'mouse', 'Клавиатура и&nbsp;мышь&nbsp;— как в&nbsp;самой программе') });
   bindCard(g);
   renderWinButtons();
   $('wPlay').onclick = () => winPlay(g);
-  $('wKill').onclick = async () => { winState('Закрываю…'); try { await inv('win_kill', { id: g.id }); } catch (e) { toast('' + e); } };
-  document.querySelectorAll('[data-mode]').forEach(b => b.onclick = async () => { await winSave(g, { mode: b.dataset.mode }); render(); });
-  $('wDesk').onchange = async e => { await winSave(g, { desktop: e.target.checked }); };
+  $('wKill').onclick = async () => { if (winPhase) { winPhase.text = 'Закрываю…'; winPhase.shown = false; renderWinButtons(); } try { await inv('win_kill', { id: g.id }); } catch (e) { toast('' + e); } };
+  if ($('wDesk')) $('wDesk').onchange = async e => { await winSave(g, { desktop: e.target.checked }); };
   if ($('wShow')) $('wShow').onclick = () => inv('reveal', { rel: w.bottle });
   if ($('wOther')) $('wOther').onclick = async () => {
     let list = []; try { list = await inv('win_exes', { id: g.id }); } catch (e) {}
@@ -533,16 +555,25 @@ function renderWinLaunch(g) {
   };
   if ($('wReinst')) $('wReinst').onclick = async () => { await winSave(g, { installed: false, exe: null }); winPlay(g); };
 }
+if (LIB.isApp) window.__TAURI__.event.listen('win-shown', e => {
+  const id = e.payload && e.payload.id;
+  // the installer keeps its «Идёт установка…»; a program becomes «Запущено»
+  if (winPhase && winPhase.id === id && !/Идёт установка/.test(winPhase.text)) { winPhase.shown = true; renderWinButtons(); }
+});
 if (LIB.isApp) window.__TAURI__.event.listen('win-closed', async e => {
-  const id = e.payload && e.payload.id, done = winWait; winWait = null; winRunning = null;
+  const pl = e.payload || {}, id = pl.id, done = winWait; winWait = null; winRunning = null;
+  const wasRun = winPhase && winPhase.id === id && !/Идёт установка/.test(winPhase.text);
+  winPhase = null;
+  // closed without ever showing a window: say so plainly, with what the program printed last
+  if (wasRun && !pl.shown) winState(`Программа закрылась, не&nbsp;открыв окно${pl.code ? ' (код ' + pl.code + ')' : ''}.${pl.err ? '<br><span style="opacity:.75;font-size:13px">' + pl.err.replace(/[<&]/g, c => c === '<' ? '&lt;' : '&amp;') + '</span>' : ''}<br>Подробности&nbsp;— в&nbsp;журнале engine-log.txt.`, true);
   const g = games.find(x => x.id === id);
   if (g) await winUpdateSize(g);
-  if (done) done(e.payload);
-  if (view() === 'game') { winState('Программа закрылась.'); renderWinButtons(); }
+  if (done) done(pl);
+  renderWinButtons();
   refresh();
 });
-function toast(t) { let d = $('toast'); if (!d) { d = document.createElement('div'); d.id = 'toast'; document.body.append(d); }
-  d.innerHTML = t; d.classList.add('on'); clearTimeout(d.tm); d.tm = setTimeout(() => d.classList.remove('on'), 5000); }
+function toast(t, ms = 5000) { let d = $('toast'); if (!d) { d = document.createElement('div'); d.id = 'toast'; document.body.append(d); }
+  d.innerHTML = t; d.classList.add('on'); clearTimeout(d.tm); d.tm = setTimeout(() => d.classList.remove('on'), ms); }
 function confirmDlg(title, text, ok, fn) {
   const d = $('dlg');
   d.innerHTML = `<h2>${title}</h2><p class="muted" style="margin:0">${text}</p><div class="row"><button class="btn danger" style="flex:1;min-height:48px;font-size:16px" id="dOk">${ic('trash-2', 18)}${ok}</button><button class="btn" style="min-height:48px" id="dNo">Отмена</button></div>`;

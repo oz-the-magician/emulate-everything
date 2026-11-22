@@ -32,7 +32,9 @@ mkdir -p "$DEST"
 rsync -a --delete --exclude .unpacked-on-mac "$W/runtime/" "$DEST/runtime/"
 if [ -d "$W/dxmt" ]; then
   rsync -a --delete --exclude .unpacked-on-mac "$W/dxmt/" "$DEST/dxmt/"
-  # DXMT's bridge to the Mac window becomes a part of Wine itself (the DirectX files go into each bottle)
+  # DXMT (DirectX 10/11 → Metal) is kept in the app but NOT switched on: it needs a few functions from Wine's
+  # Mac driver (winemac.so) that the current Wine builds don't export ("Failed to create metal view").
+  # Wine's own DirectX stays in place until we have a Wine build with those functions.
   cp "$W/dxmt/x86_64-unix/winemetal.so" "$DEST/runtime/lib/wine/x86_64-unix/"
   cp "$W/dxmt/x86_64-windows/winemetal.dll" "$DEST/runtime/lib/wine/x86_64-windows/"
   cp "$W/dxmt/i386-windows/winemetal.dll" "$DEST/runtime/lib/wine/i386-windows/"
@@ -42,4 +44,4 @@ if [ -d "$W/tools" ]; then rsync -a --delete "$W/tools/" "$DEST/tools/"; else ec
 xattr -dr com.apple.quarantine "$DEST" 2>/dev/null || true
 # the bundle changed after the build: seal it again (ad-hoc, for this computer)
 codesign --force -s - "$APP"
-echo "pack-wine: Wine ($(basename "$WSRC")) + DXMT ready in the app"
+echo "pack-wine: Wine ($(basename "$WSRC")) ready in the app (DXMT bundled, not active)"

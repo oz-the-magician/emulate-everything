@@ -120,3 +120,8 @@ dialog h2{font-weight:400}
   nav{gap:2px;padding:3px}
   nav a{padding:0 12px;min-height:32px;font-size:14px}
 }
+
+/* Windows launch: spinner inside the main button while the program starts */
+.btn .spin{animation:ee-spin .9s linear infinite}
+@keyframes ee-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.btn .spin{animation-duration:2.4s}}

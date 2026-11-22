@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 #[derive(Clone)]
-pub struct Paths { pub wine: PathBuf, pub dxmt: PathBuf, pub tools: PathBuf, pub lib_root: PathBuf }
+pub struct Paths { pub wine: PathBuf, pub tools: PathBuf, pub lib_root: PathBuf }
 
 /// Folder name of an item's bottle (stable: the same item always gets the same bottle)
 pub fn bottle_rel(id: &str) -> String {
@@ -30,6 +30,8 @@ fn cmd(p: &Paths, prefix: &Path, prog: &str) -> Command {
     c.env("WINEDEBUG", "err+all,fixme-all");
     // Vulkan path (MoltenVK): Wine doesn't recover from a lost GPU device by itself
     c.env("MVK_CONFIG_RESUME_LOST_DEVICE", "1");
+    // MoltenVK prints ~150 lines of info on every start; keep only its errors in the log
+    c.env("MVK_CONFIG_LOG_LEVEL", "1");
     c
 }
 
@@ -53,6 +55,14 @@ pub fn looks_installer(path: &Path) -> bool {
     if let Ok(f) = std::fs::File::open(path) { let _ = f.take(3 << 20).read_to_end(&mut buf); }
     [&b"Inno Setup"[..], b"Nullsoft", b"InstallShield", b"Smart Install Maker", b"WiseMain", b"7zS.sfx"].iter()
         .any(|m| buf.windows(m.len()).any(|w| w == *m))
+}
+
+/// An Inno Setup installer (the only kind innoextract can unpack without running it)
+pub fn is_inno(path: &Path) -> bool {
+    use std::io::Read;
+    let mut buf = Vec::new();
+    if let Ok(f) = std::fs::File::open(path) { let _ = f.take(3 << 20).read_to_end(&mut buf); }
+    buf.windows(10).any(|w| w == b"Inno Setup")
 }
 
 /// Program files that are surely not "the game" (helpers, uninstallers, redistributables)
@@ -95,7 +105,7 @@ fn find_exes(dir: &Path, drive: char, base: &Path, skip_dirs: &[&str], out: &mut
             find_exes(&p, drive, base, skip_dirs, out, depth + 1);
         } else if ["exe", "msi", "bat", "cmd"].contains(&ext_of(&p).as_str()) {
             out.push(serde_json::json!({ "path": to_win(drive, base, &p), "name": name, "size": m.len(),
-                "installer": looks_installer(&p), "helper": skip_exe(&name) }));
+                "installer": looks_installer(&p), "inno": is_inno(&p), "helper": skip_exe(&name) }));
         }
     }
 }
@@ -199,7 +209,7 @@ pub fn prepare(p: &Paths, id: &str, source: &Path) -> Result<serde_json::Value, 
         link(dir, &bottle.join("dosdevices").join("s:"))?;
         let name = source.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let size = std::fs::metadata(source).map(|m| m.len()).unwrap_or(0);
-        cands.push(serde_json::json!({ "path": format!("S:\\{name}"), "name": name, "size": size, "installer": looks_installer(source), "helper": false }));
+        cands.push(serde_json::json!({ "path": format!("S:\\{name}"), "name": name, "size": size, "installer": looks_installer(source), "inno": is_inno(source), "helper": false }));
     }
     if kind != "disc" { sort_cands(&mut cands); }
     Ok(serde_json::json!({ "bottle": brel, "kind": kind, "exes": cands }))
@@ -215,35 +225,17 @@ fn autorun_target(disc: &Path) -> Option<String> {
     if exe.len() <= 4 { None } else { Some(exe.to_string()) }
 }
 
-/// Graphics mode "dxmt": DirectX 10/11 drawn through Metal. The DXMT files go into this bottle only.
-fn put_dxmt(p: &Paths, bottle: &Path) -> Result<(), String> {
-    let win = bottle.join("drive_c").join("windows");
-    for (from, to) in [("x86_64-windows", "system32"), ("i386-windows", "syswow64")] {
-        for dll in ["d3d11.dll", "dxgi.dll", "d3d10core.dll"] {
-            let src = p.dxmt.join(from).join(dll);
-            if !src.exists() { return Err("файлы DXMT не найдены внутри приложения (папка engines-wine/dxmt)".into()); }
-            std::fs::copy(&src, win.join(to).join(dll)).map_err(|e| e.to_string())?;
-        }
-    }
-    Ok(())
-}
-
 /// Starts a program in the item's bottle. `desktop` = "1280x960" keeps everything in one window of that size
 /// (old games that switch the screen resolution). Returns the started process; the caller waits for it.
-pub fn run(p: &Paths, id: &str, target: &str, mode: &str, desktop: Option<&str>) -> Result<std::process::Child, String> {
+/// DirectX is Wine's own (OpenGL underneath); DXMT copies left in older bottles are ignored.
+pub fn run(p: &Paths, id: &str, target: &str, desktop: Option<&str>) -> Result<std::process::Child, String> {
     let bottle = p.lib_root.join(bottle_rel(id));
     if !bottle.join("system.reg").exists() { return Err("Windows для этого файла ещё не подготовлен".into()); }
     let file = to_unix(&bottle, target).ok_or("непонятный путь к программе")?;
     if !file.exists() { return Err(format!("файл не найден: {target}")); }
     let dir = file.parent().map(|d| d.to_path_buf()).unwrap_or(bottle.clone());
     let mut c = cmd(p, &bottle, "wine");
-    if mode == "dxmt" {
-        put_dxmt(p, &bottle)?;
-        c.env("WINEDLLOVERRIDES", "d3d11,dxgi,d3d10core=n,b");
-    } else {
-        // Wine's own Direct3D (OpenGL underneath) — even if DXMT files were put here earlier
-        c.env("WINEDLLOVERRIDES", "d3d11,dxgi,d3d10core=b");
-    }
+    c.env("WINEDLLOVERRIDES", "d3d11,dxgi,d3d10core=b");
     if let Some(d) = desktop { c.arg("explorer").arg(format!("/desktop=EE,{d}")); }
     match ext_of(&file).as_str() {
         "msi" => { c.args(["msiexec", "/i"]); }
@@ -295,4 +287,59 @@ pub fn inno_unpack(p: &Paths, id: &str, installer: &str) -> Result<Vec<serde_jso
     }
     sort_cands(&mut out);
     Ok(out)
+}
+
+/// Has a Windows program of ours put a window on screen? Any normal on-screen window whose process runs
+/// from our Wine folder counts (only one Windows program runs at a time). Mac only; elsewhere: "yes".
+pub fn window_shown(p: &Paths) -> bool {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        use std::ffi::c_void;
+        type Ref = *const c_void;
+        #[link(name = "CoreGraphics", kind = "framework")]
+        extern "C" { fn CGWindowListCopyWindowInfo(option: u32, rel: u32) -> Ref; }
+        #[link(name = "CoreFoundation", kind = "framework")]
+        extern "C" {
+            fn CFArrayGetCount(a: Ref) -> isize;
+            fn CFArrayGetValueAtIndex(a: Ref, i: isize) -> Ref;
+            fn CFDictionaryGetValue(d: Ref, k: Ref) -> Ref;
+            fn CFNumberGetValue(n: Ref, kind: isize, out: *mut c_void) -> bool;
+            fn CFStringCreateWithCString(alloc: Ref, s: *const i8, enc: u32) -> Ref;
+            fn CFRelease(r: Ref);
+        }
+        let key = |s: &str| { let c = std::ffi::CString::new(s).unwrap(); CFStringCreateWithCString(std::ptr::null(), c.as_ptr(), 0x0800_0100) };
+        let num = |d: Ref, k: Ref| -> Option<i64> { let v = CFDictionaryGetValue(d, k); if v.is_null() { return None; }
+            let mut out: i64 = 0; if CFNumberGetValue(v, 4 /* SInt64 */, &mut out as *mut i64 as *mut c_void) { Some(out) } else { None } };
+        let wine_dir = std::fs::canonicalize(&p.wine).unwrap_or(p.wine.clone());
+        // on-screen only (1), no desktop elements (16)
+        let list = CGWindowListCopyWindowInfo(1 | 16, 0);
+        if list.is_null() { return false; }
+        let (k_pid, k_layer) = (key("kCGWindowOwnerPID"), key("kCGWindowLayer"));
+        let mut found = false;
+        for i in 0..CFArrayGetCount(list) {
+            let d = CFArrayGetValueAtIndex(list, i);
+            if num(d, k_layer) != Some(0) { continue; }
+            let Some(pid) = num(d, k_pid) else { continue };
+            let mut buf = [0u8; 4096];
+            let n = libc::proc_pidpath(pid as i32, buf.as_mut_ptr() as *mut c_void, buf.len() as u32);
+            if n <= 0 { continue; }
+            let path = std::path::PathBuf::from(String::from_utf8_lossy(&buf[..n as usize]).into_owned());
+            if path.starts_with(&wine_dir) || path.starts_with(&p.wine) { found = true; break; }
+        }
+        CFRelease(k_pid); CFRelease(k_layer); CFRelease(list);
+        return found;
+    }
+    #[allow(unreachable_code)]
+    { let _ = p; true }
+}
+
+/// What lies in C:\Program Files (both of them) — written to the log when no program was found after setup
+pub fn program_dirs(bottle: &Path) -> String {
+    let mut v = Vec::new();
+    for pf in ["Program Files", "Program Files (x86)"] {
+        if let Ok(rd) = std::fs::read_dir(bottle.join("drive_c").join(pf)) {
+            for e in rd.flatten() { v.push(format!("{pf}/{}", e.file_name().to_string_lossy())); }
+        }
+    }
+    v.sort(); v.join(", ")
 }

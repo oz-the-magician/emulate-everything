@@ -451,7 +451,7 @@ fn wine_paths(app: &tauri::AppHandle) -> Result<wine::Paths, String> {
     let res = app.path().resource_dir().map_err(|e| e.to_string())?.join("engines").join("wine");
     let dev = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../engines-wine"));
     let base = if res.join("runtime").exists() { res } else { dev };
-    Ok(wine::Paths { wine: base.join("runtime"), dxmt: base.join("dxmt"), tools: base.join("tools"), lib_root: root()? })
+    Ok(wine::Paths { wine: base.join("runtime"), tools: base.join("tools"), lib_root: root()? })
 }
 static WIN_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -469,8 +469,15 @@ async fn win_prepare(app: tauri::AppHandle, id: String, rel: String) -> Result<s
 // Programs found in C: after an installer has run
 #[tauri::command]
 async fn win_exes(id: String) -> Result<serde_json::Value, String> {
-    let b = root()?.join(wine::bottle_rel(&id));
-    Ok(tauri::async_runtime::spawn_blocking(move || serde_json::Value::Array(wine::installed_exes(&b))).await.map_err(|e| e.to_string())?)
+    let r = root()?;
+    retro::ensure_log(&r.join("engine-log.txt"));
+    let b = r.join(wine::bottle_rel(&id));
+    let list = tauri::async_runtime::spawn_blocking(move || {
+        let l = wine::installed_exes(&b);
+        retro::wine_note(&format!("поиск программ: найдено {}; в Program Files: {}", l.len(), wine::program_dirs(&b)));
+        l
+    }).await.map_err(|e| e.to_string())?;
+    Ok(serde_json::Value::Array(list))
 }
 
 #[tauri::command]
@@ -481,22 +488,39 @@ async fn win_size(id: String) -> Result<u64, String> {
 
 // Starts a program in its bottle, in its own window; the page hears "win-closed" when everything in the bottle has ended
 #[tauri::command]
-fn win_run(app: tauri::AppHandle, id: String, target: String, mode: String, desktop: Option<String>, title: String) -> Result<(), String> {
+fn win_run(app: tauri::AppHandle, id: String, target: String, desktop: Option<String>, title: String) -> Result<(), String> {
     use std::sync::atomic::Ordering::SeqCst;
     if WIN_BUSY.swap(true, SeqCst) { return Err("уже открыта другая программа Windows — сначала закройте её".into()); }
     let p = match wine_paths(&app) { Ok(p) => p, Err(e) => { WIN_BUSY.store(false, SeqCst); return Err(e); } };
-    retro::log_open(&root()?.join("engine-log.txt"), &format!("Wine · {title} · {target} · графика {mode}{}", desktop.as_deref().map(|d| format!(" · окно {d}")).unwrap_or_default()));
-    let mut child = match wine::run(&p, &id, &target, &mode, desktop.as_deref()) {
+    retro::log_open(&root()?.join("engine-log.txt"), &format!("Wine · {title} · {target}{}", desktop.as_deref().map(|d| format!(" · окно {d}")).unwrap_or_default()));
+    let mut child = match wine::run(&p, &id, &target, desktop.as_deref()) {
         Ok(c) => c,
         Err(e) => { WIN_BUSY.store(false, SeqCst); retro::wine_note(&format!("не запустилось: {e}")); return Err(e); }
     };
+    // watch for the program's window: the page shows «Запускаю…» until it appears
+    let shown = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    {
+        let (app, id, p, shown) = (app.clone(), id.clone(), p.clone(), shown.clone());
+        std::thread::spawn(move || {
+            let t0 = std::time::Instant::now();
+            while WIN_BUSY.load(SeqCst) && t0.elapsed().as_secs() < 180 {
+                if wine::window_shown(&p) {
+                    shown.store(true, SeqCst);
+                    retro::wine_note(&format!("окно программы появилось через {:.1} с", t0.elapsed().as_secs_f64()));
+                    let _ = app.emit("win-shown", serde_json::json!({ "id": id }));
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(400));
+            }
+        });
+    }
     std::thread::spawn(move || {
         let code = child.wait().ok().and_then(|s| s.code());
         retro::wine_note(&format!("программа закрылась (код {:?}), жду остальные процессы", code));
         wine::wait_all(&p, &id);
         retro::wine_note("Wine остановлен");
         WIN_BUSY.store(false, SeqCst);
-        let _ = app.emit("win-closed", serde_json::json!({ "id": id, "code": code }));
+        let _ = app.emit("win-closed", serde_json::json!({ "id": id, "code": code, "shown": shown.load(SeqCst), "err": retro::last_err() }));
     });
     Ok(())
 }
