@@ -161,3 +161,30 @@ body{padding-top:env(safe-area-inset-top)}
 .exes .choice{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;padding:10px 12px;border:1px solid var(--g2,#ddd);border-radius:10px;background:#fff;font:inherit;cursor:pointer}
 .exes .choice:hover{border-color:var(--ink,#1f1f1f)}
 .exes .choice span{font-size:12px;overflow-wrap:anywhere}
+
+/* launch screen: one line of keys under the cover, full width — the same on every system (PS2, PSP, Windows) */
+.kpanel{display:flex;flex-direction:column;gap:8px}
+.khead{display:flex;justify-content:space-between;align-items:baseline}
+.khead .label{margin:0}
+.khead span{font-size:13px}
+.kline{display:flex;align-items:stretch;gap:8px;min-height:84px;padding:8px;border:1.5px solid var(--g2);border-radius:12px;background:#fff}
+.karr{flex:none;width:36px;border:0;border-radius:8px;background:var(--g1);color:var(--ink);display:flex;align-items:center;justify-content:center;cursor:pointer}
+.karr:hover:not(:disabled){background:var(--g2)}
+.karr:disabled{opacity:.3;cursor:default}
+.karr[hidden],.kt[hidden]{display:none}
+.ktrack{flex:1;min-width:0;display:flex;gap:8px;overflow:hidden}
+.kt{flex:0 0 auto;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:8px 12px;min-width:64px;border-radius:10px;background:var(--g1)}
+.kt i{font-style:normal;font-size:13px;font-weight:600;color:var(--g3);white-space:nowrap}
+.kt.big i{font-size:20px;font-weight:700;color:var(--ink);line-height:1}
+.kt b{display:flex;gap:3px}
+.knote{align-items:center;gap:12px;padding:0 12px;color:var(--g3);font-size:14px;overflow:hidden}
+.kunder{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:13px}
+.kunder .seg{margin:0}
+.kfill{flex:1}
+
+/* file screen (card + launch in one): short line of facts, small buttons, no key line on touch screens */
+.facts1{margin:0;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+.acts.sm .btn{min-height:34px;font-size:13px;padding:0 14px}
+.launch .dinfo .chk{font-size:13px}
+@media (pointer:coarse), (max-width:760px){ .kpanel{display:none} }
+.launch .dinfo p:empty{display:none}

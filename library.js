@@ -298,3 +298,46 @@ async function exeIsWindows(file) {
 }
 // kept for older callers
 async function heavyKind(file) { const r = await inspectFile(file); return r && r.kind === 'heavy' ? r : null; }
+
+// ---- keyboard for consoles (EmulatorJS). Actions are the emulator's button numbers (16–23 = sticks).
+// Two presets per kind of pad: «Классика» (arrows + Z X C) and «Две руки» (WASD + I J K L like PS2); own keys per file in g.ctl.
+const PADCTL = (() => {
+  const dirs = [['4', '↑'], ['6', '←'], ['5', '↓'], ['7', '→']];
+  const ACTIONS = {
+    two:  [['Крестовина', dirs], ['face', [['0', 'B'], ['8', 'A']]], ['rest', [['2', 'Select'], ['3', 'Start']]]],
+    snes: [['Крестовина', dirs], ['face', [['0', 'B'], ['8', 'A'], ['1', 'Y'], ['9', 'X']]], ['rest', [['10', 'L'], ['11', 'R'], ['2', 'Select'], ['3', 'Start']]]],
+    gba:  [['Крестовина', dirs], ['face', [['0', 'B'], ['8', 'A']]], ['rest', [['10', 'L'], ['11', 'R'], ['2', 'Select'], ['3', 'Start']]]],
+    md:   [['Крестовина', dirs], ['face', [['1', 'A'], ['0', 'B'], ['8', 'C'], ['10', 'X'], ['9', 'Y'], ['11', 'Z']]], ['rest', [['2', 'Mode'], ['3', 'Start']]]],
+    sms:  [['Крестовина', dirs], ['face', [['0', '1'], ['8', '2']]], ['rest', [['3', 'Start']]]],
+    psx:  [['Крестовина', dirs], ['face', [['0', '×'], ['8', '○'], ['1', '□'], ['9', '△']]], ['rest', [['10', 'L1'], ['11', 'R1'], ['12', 'L2'], ['13', 'R2'], ['2', 'Select'], ['3', 'Start']]]],
+    n64:  [['Стик', [['19', '↑'], ['17', '←'], ['18', '↓'], ['16', '→']]], ['Крестовина', dirs], ['C-кнопки', [['23', '↑'], ['21', '←'], ['22', '↓'], ['20', '→']]],
+           ['face', [['0', 'A'], ['1', 'B'], ['12', 'Z']]], ['rest', [['10', 'L'], ['11', 'R'], ['3', 'Start']]]],
+  };
+  const K = s => s.split(' ').map(c => /^[A-Z]$/.test(c) ? 'Key' + c : /^[0-9]$/.test(c) ? 'Digit' + c : c);
+  const set = o => { const m = {}; for (const a in o) m[a] = K(o[a]); return m; };
+  const ARROWS = { 4: 'ArrowUp', 6: 'ArrowLeft', 5: 'ArrowDown', 7: 'ArrowRight' }, WASD = { 4: 'W', 6: 'A', 5: 'S', 7: 'D' };
+  const SS = { 2: 'V', 3: 'Enter' };
+  const P = (classic, two) => [['classic', 'Классика', 'стрелки и Z X C', set(classic)], ['twohand', 'Две руки', 'WASD и I J K L, как у PS2', set(two)]];
+  const PRESETS = {
+    two:  P({ ...ARROWS, ...SS, 0: 'Z', 8: 'X' }, { ...WASD, ...SS, 0: 'J', 8: 'K' }),
+    snes: P({ ...ARROWS, ...SS, 0: 'Z', 8: 'X', 1: 'A', 9: 'S', 10: 'Q', 11: 'E' }, { ...WASD, ...SS, 1: 'J', 0: 'K', 8: 'L', 9: 'I', 10: 'Q', 11: 'E' }),
+    gba:  P({ ...ARROWS, ...SS, 0: 'Z', 8: 'X', 10: 'Q', 11: 'E' }, { ...WASD, ...SS, 0: 'J', 8: 'K', 10: 'Q', 11: 'E' }),
+    md:   P({ ...ARROWS, ...SS, 1: 'Z', 0: 'X', 8: 'C', 10: 'A', 9: 'S', 11: 'D' }, { ...WASD, ...SS, 1: 'J', 0: 'K', 8: 'L', 10: 'U', 9: 'I', 11: 'O' }),
+    sms:  P({ ...ARROWS, 3: 'Enter', 0: 'Z', 8: 'X' }, { ...WASD, 3: 'Enter', 0: 'J', 8: 'K' }),
+    psx:  P({ ...ARROWS, ...SS, 0: 'X', 1: 'Z', 8: 'C', 9: 'S', 10: 'Q', 11: 'E', 12: '1', 13: '3' }, { ...WASD, ...SS, 9: 'I', 1: 'J', 0: 'K', 8: 'L', 10: 'Q', 11: 'E', 12: '1', 13: '3' }),
+    n64:  P({ 19: 'ArrowUp', 17: 'ArrowLeft', 18: 'ArrowDown', 16: 'ArrowRight', 4: 'T', 6: 'F', 5: 'G', 7: 'H', 23: 'I', 21: 'J', 22: 'K', 20: 'L', 0: 'X', 1: 'Z', 12: 'Space', 10: 'Q', 11: 'E', 3: 'Enter' },
+            { 19: 'W', 17: 'A', 18: 'S', 16: 'D', 4: 'T', 6: 'F', 5: 'G', 7: 'H', 23: 'ArrowUp', 21: 'ArrowLeft', 22: 'ArrowDown', 20: 'ArrowRight', 0: 'K', 1: 'J', 12: 'Space', 10: 'Q', 11: 'E', 3: 'Enter' }),
+  };
+  const KIND = { 'NES / Dendy': 'two', 'Game Boy / Color': 'two', 'Sega Game Gear': 'two', 'Atari 2600': 'two', 'Atari 7800': 'two', 'Atari Lynx': 'two',
+    'PC Engine': 'two', 'Neo Geo Pocket': 'two', 'WonderSwan': 'two', 'ColecoVision': 'two', 'Super Nintendo': 'snes', 'Game Boy Advance': 'gba',
+    'Sega Mega Drive': 'md', 'Sega 32X': 'md', 'Sega CD': 'md', 'Sega Master System': 'sms', 'PlayStation': 'psx', 'Nintendo 64': 'n64' };
+  // final map for a file: its preset, then its own keys (an own key is taken away from other buttons)
+  function map(kind, ctl) {
+    const c = ctl || {}, ps = PRESETS[kind]; if (!ps) return null;
+    const p = ps.find(x => x[0] === c.preset) || ps[0];
+    const m = {}; for (const a in p[3]) m[a] = p[3][a].slice();
+    for (const [a, code] of Object.entries(c.over || {})) { for (const b in m) m[b] = m[b].filter(k => k !== code); m[a] = [code]; }
+    return { preset: p[0], map: m };
+  }
+  return { ACTIONS, PRESETS, kindOf: name => KIND[name] || null, map };
+})();

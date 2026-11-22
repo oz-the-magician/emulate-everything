@@ -10,9 +10,8 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Emulate">
-<meta name="theme-color" content="#ffffff">
+<meta name="theme-color" content="#121314">
 
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <style>
   body{margin:0;font-family:Inter,system-ui,sans-serif;background:#fff;color:#1f1f1f}
@@ -111,6 +110,8 @@
   .tapStart div{display:flex;flex-direction:column;align-items:center;gap:12px}
   .tapStart b{font-size:18px}
 </style>
+<link rel="stylesheet" href="fonts.css">
+<link rel="stylesheet" href="player-theme.css">
 </head>
 <body>
 <div class="wrap" id="ui">
@@ -159,8 +160,8 @@ function dlog(msg, lv) {
 ['log','info','warn','error'].forEach(k => { const o = console[k].bind(console);
   console[k] = (...a) => { o(...a); try { const m0 = a.map(x => typeof x === 'string' ? x : '').join(' ');
       // the engine could not open the file: it then shows its own service menu (RetroArch) instead of the game — hide it
-      if (/Failed to load content|Content loading failed|failed to load game/i.test(m0)) setTimeout(()=>{ const b=$('gameBox'); if(b) b.style.visibility='hidden'; const h=$('gHint'); if(h){ h.innerHTML='<b style="font-size:20px">Файл не&nbsp;запустился</b><br>Эта приставка не&nbsp;смогла открыть файл. Возможно, выбрана не&nbsp;та приставка или&nbsp;файл повреждён. Нажмите «В&nbsp;библиотеку» и&nbsp;попробуйте другую.'; h.style.color='#c0392b'; } try { EJS_emulator.pause && EJS_emulator.pause(); } catch(e){} },0);
-      if (String(a[0]).includes('Failed to start game')) setTimeout(()=>{ const h=$('gHint'); if(h){ h.textContent='Файл не запустился. Возможно, он повреждён или выбрана не та приставка. Нажмите «Выйти» и попробуйте другую.'; h.style.color='#c0392b'; } },0); dlog('console.' + k + ': ' + a.map(x => typeof x === 'string' ? x : (x && x.message) || JSON.stringify(x)).join(' '), k==='error'?'err':k==='warn'?'warn':''); } catch(e){} }; });
+      if (/Failed to load content|Content loading failed|failed to load game/i.test(m0)) setTimeout(()=>{ const b=$('gameBox'); if(b) b.style.visibility='hidden'; const h=$('gHint'); if(h){ h.innerHTML='<b style="font-size:20px">Файл не&nbsp;запустился</b><br>Эта приставка не&nbsp;смогла открыть файл. Возможно, выбрана не&nbsp;та приставка или&nbsp;файл повреждён. Нажмите «В&nbsp;библиотеку» и&nbsp;попробуйте другую.'; h.style.color='#f0a497'; } try { EJS_emulator.pause && EJS_emulator.pause(); } catch(e){} },0);
+      if (String(a[0]).includes('Failed to start game')) setTimeout(()=>{ const h=$('gHint'); if(h){ h.textContent='Файл не запустился. Возможно, он повреждён или выбрана не та приставка. Нажмите «Выйти» и попробуйте другую.'; h.style.color='#f0a497'; } },0); dlog('console.' + k + ': ' + a.map(x => typeof x === 'string' ? x : (x && x.message) || JSON.stringify(x)).join(' '), k==='error'?'err':k==='warn'?'warn':''); } catch(e){} }; });
 window.addEventListener('error', e => {
   if (e.target && e.target !== window && (e.target.src || e.target.href)) dlog('НЕ ЗАГРУЗИЛСЯ ресурс: ' + (e.target.src || e.target.href), 'err');
   else dlog('ОШИБКА: ' + e.message + ' (' + (e.filename||'') + ':' + (e.lineno||'') + ')', 'err');
@@ -489,16 +490,19 @@ const PADS = {
   n64:   {lsh:[B('L','q',10)], rsh:[B('R','e',11)], face:{kind:'grid2', btns:[B('B','z',1),B('A','x',0)]}, svc:[B('Z','Shift',12),B('START','Enter',3)]},
 };
 const PAD_OF = {nes:'two',gb:'two',gg:'two',lynx:'two',ngp:'two',ws:'two',pce:'two',a7800:'two',a2600:'two',coleco:'two',snes:'snes',gba:'gba',md:'md',s32x:'md',segacd:'md',sms:'sms',psx:'psx',n64:'n64'};
-let KEYMAP = {}; const ELS = {};
-function pbHTML(b, extra){ return `<div class="pb ${extra||''}" data-idx="${b.idx}"><div class="k">${b.label}</div><div class="cap">${b.key==='Shift'?'Shift':b.key==='Enter'?'Enter':b.key.startsWith('Arrow')?'':b.key.toUpperCase()}</div></div>`; }
+let KEYMAP = {}; const ELS = {}; let PADIT = null, PADMAP = null; // PADIT: the library item (its own keys), PADMAP: button → keys
+const capOf = code => !code ? '' : code.startsWith('Arrow') ? '' : code === 'Space' ? 'Пробел' : code.replace(/^Key|^Digit/, '');
+function pbHTML(b, extra){ const c = PADMAP && PADMAP[b.idx] ? capOf(PADMAP[b.idx][0]) : ''; return `<div class="pb ${extra||''}" data-idx="${b.idx}"><div class="k">${b.label}</div><div class="cap">${c}</div></div>`; }
 function setBtn(idx, on){
   const em = window.EJS_emulator;
-  try { em && em.gameManager && em.gameManager.simulateInput(0, idx, on?1:0); } catch(e){ dlog('Кнопка не передалась в игру: ' + e.message, 'err'); }
+  try { em && em.gameManager && em.gameManager.simulateInput(0, idx, on ? (idx >= 16 && idx <= 23 ? 0x7fff : 1) : 0); } catch(e){ dlog('Кнопка не передалась в игру: ' + e.message, 'err'); }
   (ELS[idx]||[]).forEach(el => el.classList.toggle('on', on));
 }
 function renderPad(sysKey){
   const pk = PAD_OF[sysKey]; const L=$('padL'), R=$('padR'), S=$('svc'); L.innerHTML=R.innerHTML=S.innerHTML='';
   KEYMAP = {}; for (const k in ELS) delete ELS[k];
+  const pm = pk && PADCTL.map(pk, PADIT && PADIT.ctl); PADMAP = pm ? pm.map : null;
+  if (pm) for (const idx in PADMAP) PADMAP[idx].forEach(code => { KEYMAP[code] = +idx; });
   if (!pk) { $('gHint').textContent = sysKey==='dos' ? 'DOS: управление с клавиатуры, как на старом компьютере' : ''; return; }
   const P = PADS[pk]; const all = [];
   const d = DPAD; all.push(d.up,d.down,d.left,d.right);
@@ -510,18 +514,20 @@ function renderPad(sysKey){
   R.innerHTML = (P.rsh ? `<div class="row">${P.rsh.map(b=>pbHTML(b)).join('')}</div>` : '') + face;
   S.innerHTML = P.svc.map(b=>pbHTML(b,'pill')).join('');
   all.push(...(P.lsh||[]),...(P.rsh||[]),...P.face.btns,...P.svc);
-  all.forEach(b => { KEYMAP[b.key.length===1?b.key.toLowerCase():b.key] = b.idx; });
   document.querySelectorAll('#stage .pb').forEach(el => { const i=+el.dataset.idx; (ELS[i]=ELS[i]||[]).push(el);
     el.addEventListener('pointerdown', e => { e.preventDefault(); el.setPointerCapture(e.pointerId); setBtn(i,true); });
     ['pointerup','pointercancel'].forEach(t => el.addEventListener(t, () => setBtn(i,false))); });
   const fk = P.face.btns.find(b=>b.idx===8) || P.face.btns[0];
-  $('gHint').textContent = 'Нажимайте клавиши — нужная кнопка загорится. Например, ' + fk.key.toUpperCase() + ' — это ' + fk.label + '.';
+  const fc = PADMAP && PADMAP[fk.idx] && PADMAP[fk.idx][0];
+  $('gHint').textContent = fc ? 'Нажимайте клавиши — нужная кнопка загорится. Например, ' + (capOf(fc) || fc.replace('Arrow', '')) + ' — это ' + fk.label + '.' : '';
   dlog('Джойстик: ' + pk + ' · клавиш назначено ' + Object.keys(KEYMAP).length, 'ok');
 }
-function keyName(e){ return e.key.length===1 ? e.key.toLowerCase() : e.key; }
 ['keydown','keyup'].forEach(type => window.addEventListener(type, e => {
   if ($('stage').style.display!=='flex') return;
-  const idx = KEYMAP[keyName(e)]; if (idx===undefined) return;
+  const idx = KEYMAP[e.code];
+  // physical keys (e.code): the Russian layout works too. Other keys don't reach the emulator, so its own default keys don't fire;
+  // ⌘/Ctrl shortcuts, Esc and F-keys stay free.
+  if (idx===undefined) { if (PADMAP && !e.metaKey && !e.ctrlKey && !/^(Escape|F\d+)$/.test(e.code)) { e.preventDefault(); e.stopImmediatePropagation(); } return; }
   e.preventDefault(); e.stopImmediatePropagation(); if (e.repeat) return;
   setBtn(idx, type==='keydown');
 }, true));
@@ -552,6 +558,7 @@ if (LIB_ID) document.body.classList.add('lib');
 if (LIB_ID) (async () => {
   const it = await LIB.get(LIB_ID);
   if (!it) { location.href = 'index.html#library'; return; }
+  PADIT = it;
   document.title = it.title + ' — Emulate Everything';
   $('ui').style.visibility = 'hidden';
   if (new URLSearchParams(location.search).get('compat')) $('compat').checked = true;

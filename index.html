@@ -10,11 +10,11 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Emulate">
-<meta name="theme-color" content="#ffffff">
+<meta name="theme-color" content="#121314">
 
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="fonts.css">
+<link rel="stylesheet" href="theme.css">
 <script src="icons.js"></script>
 <script src="library.js"></script>
 </head>
@@ -38,16 +38,16 @@ async function refresh() {
   $('used').textContent = games.length ? 'Занято ' + fmtSize(total) : '';
   render();
 }
-function view() { return location.hash.startsWith('#launch/') ? 'launch' : location.hash.startsWith('#game/') ? 'game' : location.hash === '#library' ? 'library' : location.hash === '#settings' ? 'settings' : 'home'; }
+function view() { return /^#(game|launch)\//.test(location.hash) ? 'game' : location.hash === '#library' ? 'library' : location.hash === '#settings' ? 'settings' : 'home'; }
 function render() {
   const v = view();
   document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.dataset.v === v));
-  document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.dataset.v === (v === 'game' || v === 'launch' ? 'library' : v)));
-  v === 'launch' ? renderLaunch(decodeURIComponent(location.hash.slice(8))) : v === 'settings' ? renderSettings() : v === 'game' ? renderGame(decodeURIComponent(location.hash.slice(6))) : v === 'library' ? renderLibrary() : renderHome();
+  document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.dataset.v === (v === 'game' ? 'library' : v)));
+  v === 'settings' ? renderSettings() : v === 'game' ? renderGame(decodeURIComponent(location.hash.replace(/^#(game|launch)\//, ''))) : v === 'library' ? renderLibrary() : renderHome();
 }
 const coverURLs = {};
 function coverURL(g) { if (!coverSize(g)) return null; const k = g.id + g.coverAt; return coverURLs[k] || (coverURLs[k] = LIB.coverURL(g)); }
-function coverStyle(g) { const u = coverURL(g); return u ? ` style="background:#ddd url('${u}') center/cover no-repeat"` : ''; }
+function coverStyle(g) { const u = coverURL(g); return u ? ` style="background:#1a1c1d url('${u}') center/cover no-repeat"` : ''; }
 function cardHTML(g) {
   return `<div class="card" data-id="${encodeURIComponent(g.id)}" tabindex="0">
     <div class="cover"${coverStyle(g)}><em>${g.sys || '?'}</em>
@@ -101,27 +101,53 @@ function renderLibrary() {
   $('clearAll').onclick = () => confirmDlg('Очистить библиотеку?', `Все ${games.length} ${plural(games.length, 'файл', 'файла', 'файлов')} ${LIB.isApp ? 'переместятся в&nbsp;Корзину' : 'будут удалены из&nbsp;браузера'}, освободится ${fmtSize(total)}.`, 'Очистить всё', async () => { await LIB.clear(); refresh(); });
 }
 function fmtDate(t) { return t ? new Date(t).toLocaleString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'; }
+// One screen per file (card + launch): cover, name, system, what the file is, «Запустить», and under the cover a line of keys.
+// PSP/PS2 (built-in engines) and Windows in the app have their own middle part; consoles and DOS open in the browser player.
 function renderGame(id) {
   const g = games.find(x => x.id === id);
   if (!g) { location.hash = '#library'; return; }
-  const rows = [['Система', g.sys || 'Определится при первом запуске'], ['Файл', g.name], ['Размер', fmtSize(g.size)],
-    ['Сохранение', stateSize(g) ? fmtDate(g.stateAt) + ' · ' + fmtSize(stateSize(g)) : 'нет'],
-    ['Последний запуск', g.launched ? fmtDate(g.launched) : 'ещё не запускали'], ['Добавлено', fmtDate(g.added)]];
+  if (LIB.isApp && isWinSys(g.sys)) { renderWinLaunch(g); return; }
+  if (LIB.isApp && CORE_ENGINES[launchSys(g)]) { renderLaunch(id); return; }
+  const sys = ctlSys(g), heavy = !!launchSys(g);
+  const line = heavy ? notePanel('Управление', 'monitor-check', 'Этот файл запускается в&nbsp;приложении Emulate Everything для&nbsp;Mac и&nbsp;Windows')
+    : sys ? keyPanel(g, sys)
+    : g.sys === 'DOS' ? notePanel('Управление', 'monitor-check', 'Клавиатура&nbsp;— как на&nbsp;старом компьютере')
+    : notePanel('Управление', 'gamepad-2', 'Клавиши появятся, когда система определится при&nbsp;первом запуске');
+  $('view').innerHTML = cardShell(g, {
+    sub: g.sys || 'Система определится при&nbsp;первом запуске',
+    mid: sys && !heavy ? `<div class="gpnote">${ic('gamepad-2', 22)}<span>Геймпад подключится сам&nbsp;— просто нажмите на&nbsp;нём любую кнопку после запуска.</span></div>` : '',
+    acts: `<button class="btn pri big" id="dPlay">${ic('play', 20)}Запустить</button>${stateSize(g) && !heavy ? `<button class="btn big" id="dCont">Продолжить с&nbsp;сохранения</button>` : ''}`,
+    after: heavy ? '' : `<label class="chk"><input type="checkbox" id="dCompat" ${g.compat ? 'checked' : ''}> Режим совместимости&nbsp;— если есть звук, но&nbsp;нет картинки</label>`,
+    line });
+  bindCard(g);
+  if (sys && !heavy) bindKeyPanel(g, sys);
+  $('dPlay').onclick = () => (elog('«Запустить»: ' + g.name + ' · система «' + (g.sys || '?') + '» → ' + (launchSys(g) || 'обычный плеер')), heavy ? playNative(g) : open(g.id));
+  if ($('dCont')) $('dCont').onclick = () => open(g.id, true);
+  if ($('dCompat')) $('dCompat').onchange = e => LIB.patch(g.id, { compat: e.target.checked });
+}
+// The common frame of the file screen
+function cardShell(g, o) {
   const u = coverURL(g);
-  $('view').innerHTML = `<div class="detail">
+  const facts = [g.name, fmtSize(g.size), 'добавлен ' + fmtDate(g.added), g.launched ? 'запускали ' + fmtDate(g.launched) : 'ещё не&nbsp;запускали']
+    .concat(stateSize(g) ? ['сохранение ' + fmtDate(g.stateAt) + ' · ' + fmtSize(stateSize(g))] : []);
+  return `<div class="detail launch">
     <a class="back" href="#library">← Библиотека</a>
     <div class="dwrap"><div class="cover big ${u ? 'has' : ''}" id="cv"${coverStyle(g)}><em>${g.sys || '?'}</em>
         ${u ? `<div class="cvtools"><button class="btn" data-cv="pick">${ic('image-plus', 18)}Заменить</button><button class="btn" data-cv="rm">${ic('x', 18)}Убрать</button></div>`
             : `<div class="cvadd">${ic('image-plus', 36, 1.5)}<button class="btn" data-cv="pick">Добавить обложку</button><span>или перетащите картинку сюда</span></div>`}</div>
-      <div class="dinfo"><h1>${g.title}</h1><div class="muted" style="font-size:16px">${g.sys || 'Система пока не определена'}</div>
-        <div class="acts"><button class="btn pri big" id="dPlay">${ic('play', 20)}Запустить</button>${stateSize(g) ? `<button class="btn big" id="dCont">Продолжить с&nbsp;сохранения</button>` : ''}</div>
-        <label class="chk" ${isWinSys(g.sys) ? 'hidden' : ''}><input type="checkbox" id="dCompat" ${g.compat ? 'checked' : ''}> Режим совместимости&nbsp;— если есть звук, но&nbsp;нет картинки</label>
-        <hr><div class="facts">${rows.map(([a, b]) => `<span class="muted">${a}</span><b>${b}</b>`).join('')}</div>
-        <div class="acts">${LIB.isApp ? `<button class="btn" id="dReveal">Показать в&nbsp;Finder</button>` : ''}<button class="btn dsec" data-del="${encodeURIComponent(g.id)}">${ic('trash-2', 18)}Удалить из&nbsp;библиотеки</button></div></div></div></div>`;
-  $('dPlay').onclick = () => (elog('«Запустить»: ' + g.name + ' · система «' + (g.sys || '?') + '» → ' + (launchSys(g) || 'обычный плеер')), launchSys(g)) ? (LIB.isApp ? location.hash = '#launch/' + encodeURIComponent(g.id) : playNative(g)) : open(g.id);
-  if ($('dCont')) $('dCont').onclick = () => open(g.id, true);
+      <div class="dinfo"><h1>${g.title}</h1><div class="muted" style="font-size:16px">${o.sub}</div>
+        ${o.mid || ''}
+        <div class="acts" style="align-items:center">${o.acts}</div>
+        ${o.after || ''}
+        <p class="muted facts1">${facts.join(' · ')}</p>
+        <div class="acts sm">${LIB.isApp ? `<button class="btn" id="dReveal">Показать в&nbsp;Finder</button>` : ''}<button class="btn dsec" data-del="${encodeURIComponent(g.id)}">${ic('trash-2', 18)}Удалить из&nbsp;библиотеки</button></div>
+      </div></div>
+    ${o.line}
+  </div>`;
+}
+// Cover (add / replace / remove, drag a picture onto it) and «Показать в Finder»
+function bindCard(g) {
   if ($('dReveal')) $('dReveal').onclick = () => LIB.reveal(g.id);
-  $('dCompat').onchange = e => LIB.patch(g.id, { compat: e.target.checked });
   const cv = $('cv');
   const setCover = async f => { if (!f || !/^image\//.test(f.type)) { toast('Для обложки нужна картинка: PNG, JPG или WebP.'); return; }
     try { const b = await makeCover(f); await LIB.patch(g.id, { cover: b, coverAt: Date.now() }); refresh(); } catch (e) { toast('Не&nbsp;получилось открыть эту картинку.'); } };
@@ -132,18 +158,23 @@ function renderGame(id) {
   cv.addEventListener('dragleave', () => cv.classList.remove('over'));
   cv.addEventListener('drop', e => { e.preventDefault(); e.stopPropagation(); cv.classList.remove('over'); document.body.classList.remove('over'); setCover(e.dataTransfer.files[0]); });
 }
+// The line under the cover when there are no keys of ours (Windows, DOS, unknown system)
+function notePanel(label, icon, text) {
+  return `<div class="kpanel"><div class="khead"><p class="label">${label}</p></div>
+    <div class="kline"><div class="ktrack knote">${ic(icon, 20)}<span>${text}</span></div></div></div>`;
+}
 async function renderSettings() {
   let est = {}; try { est = await navigator.storage.estimate(); } catch (e) {}
   const total = games.reduce((a, g) => a + itemSize(g), 0);
   const free = est.quota ? est.quota - (est.usage || 0) : null;
   const pct = est.quota ? Math.max(1, Math.round(total / est.quota * 100)) : 0;
-  const keys = [['Крестовина', 'Стрелки'], ['B · A (NES, Game Boy)', 'Z · X'], ['A · B · C (Mega Drive)', 'Z · X · C'], ['X · Y · Z (Mega Drive)', 'A · S · D'], ['L · R', 'Q · E'], ['Select', 'Shift'], ['Start', 'Enter']];
+  const keys = [['Крестовина', '↑ · ← · ↓ · →'], ['B · A (NES, Game Boy)', 'Z · X'], ['A · B · C (Mega Drive)', 'Z · X · C'], ['X · Y · Z (Mega Drive)', 'A · S · D'], ['L · R', 'Q · E'], ['Select', 'V'], ['Start', 'Enter']];
   $('view').innerHTML = `<div class="detail settings">
     <section><h1>Управление</h1>
       <div class="gp" id="gp">${ic('gamepad-2', 24)}<div><b id="gpName">Геймпад не&nbsp;найден</b><div class="muted" style="font-size:12px" id="gpHint">Подключите геймпад и&nbsp;нажмите на&nbsp;нём любую кнопку</div></div><span id="gpOk"></span></div>
-      <p class="label" style="margin-top:8px">Клавиатура</p>
+      <p class="label" style="margin-top:8px">Клавиши по&nbsp;умолчанию (раскладка «Классика»)</p>
       <div class="facts keys">${keys.map(([a, b]) => `<span>${a}</span><b>${b.split(' · ').map(k => `<kbd>${k}</kbd>`).join(' ')}</b>`).join('')}</div>
-      <p class="muted" style="font-size:12px">Пока файл запущен, те&nbsp;же кнопки нарисованы по&nbsp;бокам экрана&nbsp;— на&nbsp;телефоне их&nbsp;можно нажимать пальцем.</p></section>
+      <p class="muted" style="font-size:12px">Свою раскладку или&nbsp;свои клавиши можно выбрать для&nbsp;каждого файла&nbsp;— на&nbsp;его странице в&nbsp;библиотеке. Пока файл запущен, кнопки нарисованы по&nbsp;бокам экрана&nbsp;— на&nbsp;телефоне их&nbsp;можно нажимать пальцем.</p></section>
     <section><h1>Место</h1>
       <div class="facts"><span class="muted">Занято библиотекой</span><b>${fmtSize(total)}</b></div>
       <div class="meter"><i style="width:${pct}%"></i></div>
@@ -162,7 +193,7 @@ function pollPad() {
     const p = [...(navigator.getGamepads ? navigator.getGamepads() : [])].find(Boolean);
     if (p) { $('gpName').textContent = p.id.replace(/\(.*?\)/g, '').trim() || 'Геймпад'; const pressed = p.buttons.findIndex(b => b.pressed);
       $('gpHint').textContent = pressed >= 0 ? 'Нажата кнопка №' + pressed : 'Нажмите любую кнопку, чтобы проверить';
-      $('gpOk').innerHTML = '<b style="color:#2e7d32;font-size:13px">✓ работает</b>'; $('gp').classList.add('ok'); }
+      $('gpOk').innerHTML = '<b style="color:#7fcfb9;font-size:13px">✓ работает</b>'; $('gp').classList.add('ok'); }
     padTimer = requestAnimationFrame(step); };
   step();
 }
@@ -208,6 +239,10 @@ const CTL_PRESETS = {
       x: ['KeyZ'], o: ['KeyX'], sq: ['KeyA'], tr: ['KeyS'], l1: ['KeyQ'], r1: ['KeyW'], start: ['Space'], select: ['KeyV'], fast: ['Tab'] }],
   ],
 };
+// consoles (EmulatorJS) use the tables from library.js, under the names c-two, c-snes, c-md, c-psx, c-n64…
+for (const k in PADCTL.ACTIONS) { CTL_ACTIONS['c-' + k] = PADCTL.ACTIONS[k]; CTL_PRESETS['c-' + k] = PADCTL.PRESETS[k]; }
+// Which keyboard table a file uses: PS2 / PSP, a console kind, or none (DOS, Windows, system not known yet)
+function ctlSys(g) { const s = launchSys(g); if (s === 'PS2' || s === 'PSP') return s; const k = PADCTL.kindOf(g.sys); return k ? 'c-' + k : null; }
 // Final map for a game: its preset, then the keys the player reassigned (a reassigned key is taken away from other actions)
 function ctlMap(g, sys) {
   const c = g.ctl || {}, presets = CTL_PRESETS[sys] || CTL_PRESETS.PSP;
@@ -239,45 +274,61 @@ function launchSys(g) {
 }
 // Built-in engines per system: the first one is used by «Запустить», the others are offered as a test link
 const CORE_ENGINES = { PSP: [['ppsspp', 'PPSSPP']], PS2: [['pcee2', 'PCEE2'], ['play', 'Play!']] };
-function renderLaunch(id) {
-  const g = games.find(x => x.id === id);
-  if (!g) { location.hash = '#library'; return; }
-  if (isWinSys(g.sys)) { renderWinLaunch(g); return; }
-  const sys = launchSys(g);
-  // this screen is only for PSP / PS2; anything else opens the usual way (never fall back to PSP)
-  if (!CORE_ENGINES[sys]) { elog('экран запуска: система «' + (g.sys || '?') + '» не PSP/PS2 — открываю обычным путём'); open(g.id); return; }
-  const ps2 = sys === 'PS2', engines = CORE_ENGINES[sys];
-  const k = NATIVE_KEYS[sys] || NATIVE_KEYS.PSP;
+// ---- key line under the cover: whole tiles only, split into pages that fit the line; arrows turn pages, counter "1–10 из 17"
+let kMem = { id: null, page: 0 };
+function kLine(id) {
+  const tr = $('kTrack'); if (!tr) return;
+  const ts = [...tr.children], n = ts.length, gap = 8;
+  let pages = [], page = kMem.id === id ? kMem.page : 0;
+  const layout = () => {
+    ts.forEach(t => { t.hidden = false; t.style.flexGrow = 0; });
+    const w = ts.map(t => t.offsetWidth), W = tr.clientWidth;
+    pages = []; let cur = [], used = 0;
+    w.forEach((x, i) => { if (cur.length && used + gap + x > W) { pages.push(cur); cur = []; used = 0; } used += (cur.length ? gap : 0) + x; cur.push(i); });
+    if (cur.length) pages.push(cur);
+    // same number of pages, but tiles shared out evenly (no page with a lonely tile), if every page still fits
+    const k = pages.length, per = Math.ceil(n / k), even = [];
+    for (let i = 0; i < n; i += per) even.push(ts.slice(i, i + per).map((_, j) => i + j));
+    if (even.length === k && even.every(pg => pg.reduce((a, i) => a + w[i], 0) + gap * (pg.length - 1) <= W)) pages = even;
+    page = Math.min(page, pages.length - 1); show(); };
+  const show = () => {
+    const on = pages[page];
+    ts.forEach((t, i) => { t.hidden = !on.includes(i); t.style.flexGrow = 1; });
+    const all = pages.length === 1;
+    $('kCount').textContent = all ? '' : (on.length > 1 ? `${on[0] + 1}–${on[on.length - 1] + 1} из ${n}` : `${on[0] + 1} из ${n}`);
+    $('kPrev').hidden = $('kNext').hidden = all;
+    $('kPrev').disabled = page === 0; $('kNext').disabled = page === pages.length - 1;
+    kMem = { id, page }; };
+  $('kNext').onclick = () => { if (page < pages.length - 1) { page++; show(); } };
+  $('kPrev').onclick = () => { if (page > 0) { page--; show(); } };
+  layout();
+  if (window.kResize) removeEventListener('resize', window.kResize);
+  window.kResize = () => { if ($('kTrack') === tr) layout(); };
+  addEventListener('resize', window.kResize);
+}
+// Line of keys: one tile per button (sticks and D-pad as one tile of four keys); movement first, Start/Select last.
+// Under it: layout presets (if there are several) and how to change a key — only for this file.
+function keyPanel(g, sys) {
   const cm = ctlMap(g, sys), presets = CTL_PRESETS[sys] || CTL_PRESETS.PSP, over = (g.ctl && g.ctl.over) || {};
   const kbtn = (a, l) => `<button type="button" class="kb${over[a] ? ' mine' : ''}" data-act="${a}" title="${l}: нажмите, затем новую клавишу">${(cm.map[a] || []).map(c => `<kbd>${ctlKey(c)}</kbd>`).join('') || '<kbd>—</kbd>'}</button>`;
-  $('view').innerHTML = `<div class="detail launch">
-    <a class="back" href="#game/${encodeURIComponent(g.id)}">← ${g.title}</a>
-    <div class="dwrap"><div class="cover big"${coverStyle(g)}><em>${g.sys}</em></div>
-      <div class="dinfo"><h1>${g.title}</h1><div class="muted" style="font-size:16px">${g.sys} · файл откроется на&nbsp;весь экран</div>
-        <div class="ctrl">
-          <div><p class="label">Клавиатура</p>
-          ${presets.length > 1 ? `<div class="seg">${presets.map(([pid, name, hint]) => `<button data-preset="${pid}" class="${pid === cm.preset ? 'on' : ''}" title="${hint}">${name}</button>`).join('')}</div><p class="muted seghint">${presets.find(x => x[0] === cm.preset)[2]}</p>` : ''}
-          <div class="ctrl2">
-            <div>${CTL_ACTIONS[sys].filter(([grp]) => grp !== 'face' && grp !== 'rest').map(([grp, acts]) => `<div class="krow"><span>${grp}</span><b>${acts.map(([a, l]) => kbtn(a, l)).join('')}</b></div>`).join('')}
-              <div class="krow"><span>Ускорить</span><b>${kbtn('fast', 'Ускорить')}</b></div></div>
-            <div><div class="face">${CTL_ACTIONS[sys].find(x => x[0] === 'face')[1].map(([a, l]) => `<div class="fb"><i>${l}</i>${kbtn(a, l)}</div>`).join('')}</div>
-            <div class="face sm">${CTL_ACTIONS[sys].find(x => x[0] === 'rest')[1].filter(([a]) => a !== 'fast').map(([a, l]) => `<div class="fb"><i>${l}</i>${kbtn(a, l)}</div>`).join('')}</div></div></div>
-          <p class="muted khint">Нажмите на&nbsp;клавишу, чтобы поменять её только для&nbsp;этого файла.${Object.keys(over).length ? ' <button class="altlink" id="kReset">Сбросить мои клавиши</button>' : ''}</p></div>
-          <div class="gpnote">${ic('gamepad-2', 22)}<span>Геймпад подключится сам&nbsp;— просто нажмите на&nbsp;нём любую кнопку после запуска.</span></div>
-        </div>
-        <div class="acts" style="align-items:center"><button class="btn pri big" data-core="${engines[0][0]}">${ic('play', 20)}Запустить</button>
-          ${engines.slice(1).map(([e, n]) => `<button class="altlink" data-core="${e}">Другой движок (проверка): ${n}</button>`).join('')}
-          ${ps2 ? '' : `<button class="altlink" id="goNative">Старый способ: PPSSPP отдельно</button>`}</div>
-        <p class="muted" style="margin:0;font-size:14px" id="nState"><kbd>Esc</kbd> — меню: продолжить или&nbsp;выйти</p>
-      </div></div></div>`;
-  // path B (test): the engine draws inside our own window, our own pause menu and hints
-  document.querySelectorAll('[data-core]').forEach(b => b.onclick = async () => {
-    const legend = ctlLegend(sys, cm.map);
-    await LIB.patch(g.id, { played: Date.now(), launched: Date.now() });
-    location.href = 'core-player.html?' + new URLSearchParams({ engine: b.dataset.core, sys, rel: g.gameFile, id: g.id, title: g.title, l: legend, k: JSON.stringify(cm.map) });
-  });
-  // layer 2: genre preset; layer 3: click a key, then press the new one (only for this game)
-  const saveCtl = async ctl => { await LIB.patch(g.id, { ctl }); g.ctl = ctl; renderLaunch(id); };
+  const grps = CTL_ACTIONS[sys], rest = (grps.find(x => x[0] === 'rest') || [, []])[1];
+  const tiles = [...grps.filter(([grp]) => grp !== 'face' && grp !== 'rest').map(([grp, acts]) => [grp, acts]),
+    ...grps.find(x => x[0] === 'face')[1].map(([a, l]) => [l, [[a, l]], 'big']),
+    ...rest.filter(([a]) => a !== 'start' && a !== 'select' && a !== '2' && a !== '3').map(([a, l]) => [l, [[a, l]]]),
+    ...rest.filter(([a]) => a === 'start' || a === 'select' || a === '2' || a === '3').map(([a, l]) => [l, [[a, l]]])];
+  const under = presets.length > 1 ? `<div class="seg">${presets.map(([pid, name, hint]) => `<button data-preset="${pid}" class="${pid === cm.preset ? 'on' : ''}" title="${hint}">${name}</button>`).join('')}</div><span class="muted">${presets.find(x => x[0] === cm.preset)[2]}</span>` : '';
+  return `<div class="kpanel">
+      <div class="khead"><p class="label">Клавиатура</p><span class="muted" id="kCount"></span></div>
+      <div class="kline"><button type="button" class="karr" id="kPrev" aria-label="Назад">${ic('chevron-left', 20)}</button>
+        <div class="ktrack" id="kTrack">${tiles.map(([l, acts, big]) => `<div class="kt${big ? ' big' : ''}"><i>${l}</i><b>${acts.map(([a, al]) => kbtn(a, l + (acts.length > 1 ? ' ' + al : ''))).join('')}</b></div>`).join('')}</div>
+        <button type="button" class="karr" id="kNext" aria-label="Дальше">${ic('chevron-right', 20)}</button></div>
+      <div class="kunder">${under}<span class="kfill"></span>${Object.keys(over).length ? '<span class="muted">Свои клавиши для&nbsp;этого файла</span><button class="altlink" id="kReset">Сбросить</button>' : '<span class="muted">Нажмите на&nbsp;клавишу, чтобы поменять её только для&nbsp;этого файла.</span>'}</div>
+    </div>`;
+}
+// layer 2: preset; layer 3: click a key, then press the new one (only for this file)
+function bindKeyPanel(g, sys) {
+  const cm = ctlMap(g, sys), over = (g.ctl && g.ctl.over) || {};
+  const saveCtl = async ctl => { await LIB.patch(g.id, { ctl }); g.ctl = ctl; renderGame(g.id); };
   document.querySelectorAll('[data-preset]').forEach(b => b.onclick = () => saveCtl({ preset: b.dataset.preset, over }));
   if ($('kReset')) $('kReset').onclick = () => saveCtl({ preset: cm.preset, over: {} });
   document.querySelectorAll('.kb').forEach(b => b.onclick = () => {
@@ -286,11 +337,37 @@ function renderLaunch(id) {
     const grab = e => {
       e.preventDefault(); e.stopPropagation();
       removeEventListener('keydown', grab, true);
-      if (e.code === 'Escape') { renderLaunch(id); return; }
-      if (CTL_RESERVED.test(e.code)) { toast('Эта клавиша занята: Esc&nbsp;— пауза, F1&nbsp;— подсказки, ⌘ и&nbsp;Shift не&nbsp;используем. Выберите другую.'); renderLaunch(id); return; }
+      if (e.code === 'Escape') { renderGame(g.id); return; }
+      if (CTL_RESERVED.test(e.code)) { toast('Эта клавиша занята: Esc&nbsp;— пауза, F1&nbsp;— подсказки, ⌘ и&nbsp;Shift не&nbsp;используем. Выберите другую.'); renderGame(g.id); return; }
       saveCtl({ preset: cm.preset, over: Object.assign({}, over, { [b.dataset.act]: e.code }) });
     };
     addEventListener('keydown', grab, true);
+  });
+  kLine(g.id);
+}
+function renderLaunch(id) {
+  const g = games.find(x => x.id === id);
+  if (!g) { location.hash = '#library'; return; }
+  const sys = launchSys(g);
+  const ps2 = sys === 'PS2', engines = CORE_ENGINES[sys];
+  const k = NATIVE_KEYS[sys] || NATIVE_KEYS.PSP;
+  $('view').innerHTML = cardShell(g, {
+    sub: `${g.sys} · файл откроется на&nbsp;весь экран`,
+    mid: `<div class="ctrl">
+          <div class="gpnote">${ic('gamepad-2', 22)}<span>Геймпад подключится сам&nbsp;— просто нажмите на&nbsp;нём любую кнопку после запуска.</span></div>
+          <div class="gpnote"><kbd>Esc</kbd><span>во&nbsp;время работы&nbsp;— меню: продолжить или&nbsp;выйти</span></div></div>`,
+    acts: `<button class="btn pri big" data-core="${engines[0][0]}">${ic('play', 20)}Запустить</button>
+          ${engines.slice(1).map(([e, n]) => `<button class="altlink" data-core="${e}">Другой движок (проверка): ${n}</button>`).join('')}
+          ${ps2 ? '' : `<button class="altlink" id="goNative">Старый способ: PPSSPP отдельно</button>`}`,
+    after: `<p class="muted" style="margin:0;font-size:14px" id="nState"></p>`,
+    line: keyPanel(g, sys) });
+  bindCard(g);
+  bindKeyPanel(g, sys);
+  // path B: the engine draws inside our own window, our own pause menu and hints
+  document.querySelectorAll('[data-core]').forEach(b => b.onclick = async () => {
+    const cm = ctlMap(g, sys), legend = ctlLegend(sys, cm.map);
+    await LIB.patch(g.id, { played: Date.now(), launched: Date.now() });
+    location.href = 'core-player.html?' + new URLSearchParams({ engine: b.dataset.core, sys, rel: g.gameFile, id: g.id, title: g.title, l: legend, k: JSON.stringify(cm.map) });
   });
   if ($('goNative')) $('goNative').onclick = async () => {
     $('goNative').disabled = true;
@@ -418,11 +495,9 @@ function renderWinButtons() {
 }
 function renderWinLaunch(g) {
   const w = g.win || {}, mode = w.mode || 'auto';
-  $('view').innerHTML = `<div class="detail launch">
-    <a class="back" href="#game/${encodeURIComponent(g.id)}">← ${g.title}</a>
-    <div class="dwrap"><div class="cover big"${coverStyle(g)}><em>Windows</em></div>
-      <div class="dinfo"><h1>${g.title}</h1><div class="muted" style="font-size:16px">Windows · откроется в&nbsp;отдельном окне</div>
-        <div class="ctrl">
+  $('view').innerHTML = cardShell(g, {
+    sub: 'Windows · откроется в&nbsp;отдельном окне',
+    mid: `<div class="ctrl">
           <div><p class="label">Что запускается</p>
             ${w.exe ? `<div class="krow"><b>${exeName(w.exe)}</b><span class="muted" style="font-size:13px;overflow-wrap:anywhere">${exeDir(w.exe)}</span></div>
               <p class="khint"><button class="altlink" id="wOther">Выбрать другую программу</button>${w.installed || (w.cands || []).some(x => x.installer) ? ` · <button class="altlink" id="wReinst">Запустить установку ещё раз</button>` : ''}${(w.cands || []).some(x => x.installer && /^S:/i.test(x.path)) ? ` · <button class="altlink" id="wUnpack">Распаковать установщик без&nbsp;запуска</button>` : ''}</p>`
@@ -431,12 +506,13 @@ function renderWinLaunch(g) {
             <div class="seg">${WIN_MODES.map(([m, n, h]) => `<button data-mode="${m}" class="${m === mode ? 'on' : ''}" title="${h}">${n}</button>`).join('')}</div>
             <p class="muted seghint">${WIN_MODES.find(x => x[0] === mode)[2]}</p>
             <label class="chk"><input type="checkbox" id="wDesk" ${w.desktop ? 'checked' : ''}> Всё в&nbsp;одном окне&nbsp;— для старых игр и&nbsp;программ, которые меняют разрешение экрана</label></div>
-          <div class="gpnote">${ic('hard-drive', 22)}<span>Своя Windows для&nbsp;этого файла: ${w.bottle ? fmtSize(w.size || 0) : 'ещё не&nbsp;создана'}. Удалите файл из&nbsp;библиотеки&nbsp;— она уйдёт в&nbsp;Корзину вместе с&nbsp;ним.${w.bottle ? ` <button class="altlink" id="wShow">Показать в&nbsp;Finder</button>` : ''}</span></div>
-        </div>
-        <div class="acts" style="align-items:center"><button class="btn pri big" id="wPlay" data-id="${g.id.replace(/"/g, '&quot;')}">${ic('play', 20)}Запустить</button>
-          <button class="altlink" id="wKill" hidden>Закрыть принудительно</button></div>
-        <p class="muted" style="margin:0;font-size:14px" id="wState">${winRunning === g.id ? 'Программа открыта в&nbsp;отдельном окне.' : 'Управление&nbsp;— как в&nbsp;самой программе: клавиатура и&nbsp;мышь.'}</p>
-      </div></div></div>`;
+          <div class="gpnote">${ic('hard-drive', 22)}<span>Своя Windows: ${w.bottle ? fmtSize(w.size || 0) : 'ещё не&nbsp;создана'}, уйдёт в&nbsp;Корзину вместе с&nbsp;файлом.${w.bottle ? ` <button class="altlink" id="wShow">Открыть её папку</button>` : ''}</span></div>
+        </div>`,
+    acts: `<button class="btn pri big" id="wPlay" data-id="${g.id.replace(/"/g, '&quot;')}">${ic('play', 20)}Запустить</button>
+          <button class="altlink" id="wKill" hidden>Закрыть принудительно</button>`,
+    after: `<p class="muted" style="margin:0;font-size:14px" id="wState">${winRunning === g.id ? 'Программа открыта в&nbsp;отдельном окне.' : ''}</p>`,
+    line: notePanel('Управление', 'mouse', 'Клавиатура и&nbsp;мышь&nbsp;— как в&nbsp;самой программе') });
+  bindCard(g);
   renderWinButtons();
   $('wPlay').onclick = () => winPlay(g);
   $('wKill').onclick = async () => { winState('Закрываю…'); try { await inv('win_kill', { id: g.id }); } catch (e) { toast('' + e); } };
@@ -462,7 +538,7 @@ if (LIB.isApp) window.__TAURI__.event.listen('win-closed', async e => {
   const g = games.find(x => x.id === id);
   if (g) await winUpdateSize(g);
   if (done) done(e.payload);
-  if (view() === 'launch') { winState('Программа закрылась.'); renderWinButtons(); }
+  if (view() === 'game') { winState('Программа закрылась.'); renderWinButtons(); }
   refresh();
 });
 function toast(t) { let d = $('toast'); if (!d) { d = document.createElement('div'); d.id = 'toast'; document.body.append(d); }
@@ -481,7 +557,7 @@ function infoDialog(title, text) {
 function heavyDialog(f, h) {
   const d = $('dlg');
   const what = h.sys === 'PSP' ? 'файл для&nbsp;PSP' : h.sys === 'PS2 или PSP' ? 'файл для&nbsp;PS2 или&nbsp;PSP' : 'большой образ диска';
-  d.innerHTML = `<p class="muted" style="margin:0 0 6px;color:#2e7d32;font-weight:700">Узнали: ${what}</p>
+  d.innerHTML = `<p class="muted" style="margin:0 0 6px;color:#7fcfb9;font-weight:700">Узнали: ${what}</p>
     <h2 style="overflow-wrap:anywhere">${cleanTitle(f.name)}</h2><p class="muted" style="margin:0 0 14px">${fmtSize(f.size)}</p>
     <div class="note" style="flex-direction:column;align-items:flex-start;gap:6px"><b>Этот файл запускается в&nbsp;приложении</b>
     <span class="muted" style="font-size:14px">${h.sys === 'PSP' ? 'PSP' : 'PS2 и&nbsp;PSP'} слишком тяжёлые для браузера. В&nbsp;бесплатном приложении Emulate Everything для&nbsp;Mac и&nbsp;Windows этот же файл откроется как есть${h.archive ? '&nbsp;— даже в&nbsp;архиве' : ''}.</span></div>

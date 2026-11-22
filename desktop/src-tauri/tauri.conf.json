@@ -13,8 +13,8 @@
         "title": "Emulate Everything",
         "width": 1280,
         "height": 820,
-        "minWidth": 820,
-        "minHeight": 560,
+        "minWidth": 1280,
+        "minHeight": 800,
         "dragDropEnabled": false
       }
     ],
