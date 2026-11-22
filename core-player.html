@@ -39,12 +39,12 @@
 </head>
 <body>
 <canvas id="scr" width="480" height="272"></canvas>
-<div id="msg"><h2>Загружаю игру…</h2></div>
+<div id="msg"><h2>Загружаю файл…</h2></div>
 <div id="strip" class="off"></div>
 <div id="pause"><div class="box">
   <h2 id="pTitle">Пауза</h2>
   <button class="btn pri" id="pGo">Продолжить</button>
-  <button class="btn" id="pExit">Выйти из&nbsp;игры</button>
+  <button class="btn" id="pExit">Выйти</button>
   <p class="muted"><kbd style="border-color:#bbb">Esc</kbd> — продолжить</p>
 </div></div>
 <script>
@@ -194,10 +194,10 @@ async function leave() {
 }
 
 function fail(text) {
-  plog('показано сообщение «Игра не запустилась»: ' + String(text).replace(/&nbsp;/g, ' ').replace(/<[^>]+>/g, ''));
+  plog('показано сообщение «Файл не запустился»: ' + String(text).replace(/&nbsp;/g, ' ').replace(/<[^>]+>/g, ''));
   running = false;
   $('msg').style.display = 'flex';
-  $('msg').innerHTML = `<h2>Игра не&nbsp;запустилась</h2><p>${text}</p><button class="btn" id="back">Вернуться</button>`;
+  $('msg').innerHTML = `<h2>Файл не&nbsp;запустился</h2><p>${text}</p><button class="btn" id="back">Вернуться</button>`;
   document.body.style.cursor = 'default';
   $('back').onclick = leave;
 }

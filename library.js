@@ -1,11 +1,13 @@
 // Library: in the browser games live in IndexedDB; in the desktop app (Tauri)
-// they are ordinary files in Documents/Emulate Everything (Игры, Обложки, Сохранения).
+// they are ordinary files in Documents/Emulate Everything (Файлы, Обложки, Сохранения).
 const IS_APP = !!(window.__TAURI__ && window.__TAURI__.core);
 
 const EXT_SYS = { nes:'NES', sfc:'SNES', smc:'SNES', n64:'Nintendo 64', z64:'Nintendo 64', v64:'Nintendo 64', gb:'Game Boy', gbc:'Game Boy Color', gba:'GBA',
   md:'Mega Drive', gen:'Mega Drive', smd:'Mega Drive', sms:'Master System', gg:'Game Gear', '32x':'32X', a26:'Atari 2600', exe:'DOS', com:'DOS', cso:'PSP', pbp:'PSP' };
+// Anything recorded as a Windows system («Windows», «Windows 95 и новее», «Windows 3.x») goes to the Windows screen
+const isWinSys = s => /^Windows/.test(s || '');
 const guessSys = n => EXT_SYS[(n.split('.').pop() || '').toLowerCase()] || null;
-const cleanTitle = n => n.replace(/\.[^.]+$/, '').replace(/[_.]+/g, ' ').replace(/\s*[\[(][^\])]*[\])]/g, '').trim() || n;
+const cleanTitle = n => n.replace(/\.[^.]+$/, '').replace(/^setup[_ ]+/i, '').replace(/[_.]+/g, ' ').replace(/\s*[\[(][^\])]*[\])]/g, '').trim() || n;
 
 // ---------- browser backend (IndexedDB) ----------
 const IDB = (() => {
@@ -44,6 +46,13 @@ const DISK = (() => {
     if (index) return index;
     root = await inv('lib_root');
     try { index = JSON.parse(await inv('read_text', { rel: 'library.json' })) || {}; } catch (e) { index = {}; }
+    // older libraries: folder «Игры» is now «Файлы»; long Windows names («Windows 95 и новее») are just «Windows»
+    let fixed = false;
+    for (const it of Object.values(index)) {
+      if (it.gameFile && it.gameFile.startsWith('Игры/')) { it.gameFile = 'Файлы/' + it.gameFile.slice(5); fixed = true; }
+      if (isWinSys(it.sys) && it.sys !== 'Windows') { it.sys = 'Windows'; fixed = true; }
+    }
+    if (fixed) await save();
     return index;
   }
   const save = () => inv('write_text', { rel: 'library.json', text: JSON.stringify(index, null, 1) });
@@ -61,7 +70,7 @@ const DISK = (() => {
     async put(it) { const m = Object.assign({}, it); delete m.blob; delete m.state; delete m.cover; (await load())[it.id] = m; await save(); },
     async addFile(item, file) {
       const old = (await load())[item.id];
-      item.gameFile = old && old.gameFile || 'Игры/' + safe(item.name);
+      item.gameFile = old && old.gameFile || 'Файлы/' + safe(item.name);
       if (!old) await write(item.gameFile, new Uint8Array(await file.arrayBuffer()));
       Object.assign(item, { coverFile: old && old.coverFile, stateFile: old && old.stateFile });
       await this.put(item);
@@ -81,7 +90,7 @@ const DISK = (() => {
       Object.assign(it, rest); await this.put(it);
     },
     async remove(it) {
-      for (const f of [it.gameFile, it.coverFile, it.stateFile]) if (f) { try { await inv('trash', { rel: f }); } catch (e) {} }
+      for (const f of [it.gameFile, it.coverFile, it.stateFile, it.win && it.win.bottle]) if (f) { try { await inv('trash', { rel: f }); } catch (e) {} }
       delete (await load())[it.id]; await save();
     },
     coverURL(g) { return g.coverFile ? url(g.coverFile) + '?v=' + (g.coverAt || 0) : null; },
@@ -113,7 +122,7 @@ const LIB = {
 const coverSize = g => g.coverSize || (g.cover ? g.cover.size : 0);
 const stateSize = g => g.stateSize || (g.state ? g.state.byteLength : 0);
 
-function itemSize(g) { return g.size + coverSize(g) + stateSize(g); }
+function itemSize(g) { return g.size + coverSize(g) + stateSize(g) + (g.win && g.win.size || 0); }
 function fmtSize(b) { const u = ['Б','КБ','МБ','ГБ']; let i = 0; while (b >= 1024 && i < 3) { b /= 1024; i++; }
   return (i ? b.toFixed(b < 10 ? 1 : 0) : b).toString().replace('.', ',') + ' ' + u[i]; }
 function plural(n, a, b, c) { const m = n % 10, h = n % 100; return m === 1 && h !== 11 ? a : m >= 2 && m <= 4 && (h < 12 || h > 14) ? b : c; }
@@ -129,7 +138,7 @@ const NATIVE_ENGINE = { PSP: "ppsspp" };
 // Looks at a small piece of a disc image to tell PSP apart (the image is never read whole)
 async function sniffDisc(file) {
   if (!/\.(iso|bin|img)$/i.test(file.name) || file.size < 0x8100) return null;
-  try { const s = await discSystem(file); return s === 'PSP' || s === 'PS2' ? s : null; } catch (e) { return null; } // only PSP / PS2 are stored from the disc; PS1 keeps the usual path
+  try { const s = await discSystem(file); return s === 'PSP' || s === 'PS2' || s === 'Windows' ? s : null; } catch (e) { return null; } // only PSP / PS2 are stored from the disc; PS1 keeps the usual path
 }
 
 // Reads only the list of files at the end of a zip (central directory) — no unpacking
@@ -205,10 +214,12 @@ async function discSystem(file) {
   const txt = a => new TextDecoder('latin1').decode(a);
   if (/PSP GAME/.test(txt(pvd.slice(8, 72)))) return 'PSP';
   const dv = new DataView(pvd.buffer), rootLba = dv.getUint32(158, true), rootLen = dv.getUint32(166, true);
+  let win = false;
   for (let s = 0; s < Math.min(4, Math.ceil(rootLen / 2048)); s++) {
     const d = await sec(rootLba + s); let p = 0;
     while (p < 2048 && d[p]) {
       const len = d[p], nl = d[p + 32], name = txt(d.slice(p + 33, p + 33 + nl));
+      if (/^(AUTORUN\.INF|SETUP\.EXE|INSTALL\.EXE)/i.test(name)) win = true;
       if (/^SYSTEM\.CNF/i.test(name)) {
         const fl = new DataView(d.buffer).getUint32(p + 2, true);
         const cnf = txt(await sec(fl));
@@ -217,7 +228,7 @@ async function discSystem(file) {
       p += len;
     }
   }
-  return null;
+  return win ? 'Windows' : null;
 }
 // CHD (compressed disc): version-5 header says how big one "unit" is — 2048 means a DVD/UMD, i.e. PS2 or PSP
 async function chdIsDvd(file) {
@@ -243,6 +254,7 @@ const verdictFromList = list => {
   if (list.some(x => DISC_RE.test(x.name) && x.size > BIG_DISC)) return { kind: 'heavy', sys: 'PS2 или PSP', archive: true };
   // a CD-sized image: PS1, Sega CD … or a PS2 CD. Only the app can tell (it unpacks and looks inside)
   if (list.some(x => /\.(bin|img|iso)$/i.test(x.name) && x.size > 100 * 1024 * 1024)) return { kind: 'cd-archive' };
+  if (list.some(x => /\.(dll|msi|cab)$/i.test(x.name))) return { kind: 'windows', archive: true };
   return null;
 };
 // Looks at a file before it goes to the library. Returns null (ordinary game) or
@@ -250,12 +262,15 @@ const verdictFromList = list => {
 // { kind: 'password' } — archive with a password; { kind: 'unsupported', msg } — format we can't open.
 async function inspectFile(file) {
   const ext = (file.name.split('.').pop() || '').toLowerCase();
+  if (ext === 'msi') return { kind: 'windows', archive: false };
+  if (ext === 'exe') { try { if (await exeIsWindows(file)) return { kind: 'windows', archive: false }; } catch (e) {} return null; }
   if (ext === 'cso' || ext === 'zso' || ext === 'pbp') return { kind: 'heavy', sys: 'PSP', archive: false };
   if (ext === 'jso' || ext === 'dax') return { kind: 'unsupported', msg: 'Это образ PSP в&nbsp;формате ' + ext.toUpperCase() + '&nbsp;— его движок не&nbsp;открывает. Перепакуйте его в&nbsp;.iso или .cso (например, программой UMDGen) и&nbsp;бросьте снова.' };
   if (ext === 'ecm') return { kind: 'unsupported', msg: 'Это образ в&nbsp;формате ECM. Сначала раскодируйте его в&nbsp;.bin программой unecm, потом бросьте .bin и&nbsp;.cue.' };
   if (ext === 'iso' || ext === 'bin' || ext === 'img') {
     let sys = null; try { sys = await discSystem(file); } catch (e) {}
     if (sys === 'PSP' || sys === 'PS2') return { kind: 'heavy', sys, archive: false };
+    if (sys === 'Windows') return { kind: 'windows', archive: false, disc: true };
     if (!sys && ext === 'iso' && file.size > BIG_DISC) return { kind: 'heavy', sys: 'PS2 или PSP', archive: false };
     return null;
   }
@@ -270,6 +285,16 @@ async function inspectFile(file) {
     return verdictFromList(list);
   }
   return null;
+}
+// Windows program: the .exe starts with "MZ" and points to a "PE" (Windows 95 and newer) or "NE" (Windows 3.x) header
+async function exeIsWindows(file) {
+  const b = new Uint8Array(await file.slice(0, 4096).arrayBuffer());
+  if (b[0] !== 0x4D || b[1] !== 0x5A) return false;
+  let pe = b[0x3C] | b[0x3D] << 8 | b[0x3E] << 16 | b[0x3F] << 24;
+  let h = b;
+  if (pe + 2 > b.length) { if (pe <= 0 || pe > 1 << 24) return false; h = new Uint8Array(await file.slice(pe, pe + 2).arrayBuffer()); pe = 0; }
+  const sig = String.fromCharCode(h[pe], h[pe + 1]);
+  return sig === 'PE' || sig === 'NE';
 }
 // kept for older callers
 async function heavyKind(file) { const r = await inspectFile(file); return r && r.kind === 'heavy' ? r : null; }

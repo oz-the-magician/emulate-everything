@@ -155,3 +155,9 @@ body{padding-top:env(safe-area-inset-top)}
 .kb.mine kbd{background:#e8f0fe}
 .kb.wait kbd{outline:2px solid #1a73e8;background:#e8f0fe}
 .khint{margin:6px 0 0;font-size:13px}
+
+/* Windows: choice of the program to start */
+.exes{display:flex;flex-direction:column;gap:6px;max-height:50vh;overflow:auto;margin:0 0 12px}
+.exes .choice{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;padding:10px 12px;border:1px solid var(--g2,#ddd);border-radius:10px;background:#fff;font:inherit;cursor:pointer}
+.exes .choice:hover{border-color:var(--ink,#1f1f1f)}
+.exes .choice span{font-size:12px;overflow-wrap:anywhere}

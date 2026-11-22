@@ -58,24 +58,24 @@ function renderHome() {
   const recent = [...games].sort((a, b) => b.played - a.played).slice(0, 6);
   $('view').innerHTML = `<div class="home">
     <div><h1>Emulate Everything</h1>
-      <p class="lead">Эмулятор, который запускает игры и&nbsp;программы других систем&nbsp;— от&nbsp;приставок восьмидесятых до&nbsp;DOS. Бросьте файл: он&nbsp;сам поймёт, что это.</p>
+      <p class="lead">Эмулятор, который запускает файлы других систем: игры и&nbsp;программы&nbsp;— от&nbsp;приставок восьмидесятых до&nbsp;DOS. Бросьте файл: он&nbsp;сам поймёт, что это.</p>
       <div class="muted" style="font-size:14px">Бесплатно, без регистрации. Файл не&nbsp;покидает ваше устройство.</div></div>
-    <div class="drop">${ic('file-up', 44, 1.5)}<b>Перетащите файл игры сюда</b>
+    <div class="drop">${ic('file-up', 44, 1.5)}<b>Перетащите файл сюда</b>
       <button class="btn pri" data-pick>${ic('upload', 18)}Выбрать файл</button></div>
     ${recent.length ? `<div><p class="label">Недавние</p><div class="recent">${recent.map(g => `<div style="width:160px;flex:none">${cardHTML(g)}</div>`).join('')}</div></div>` : ''}
-    <div><p class="label">Работает в&nbsp;браузере</p><div class="chips">${['NES','SNES','Nintendo 64','Game Boy','GBA','Mega Drive','Master System','Game Gear','32X','Sega CD','PlayStation','Atari 2600','DOS'].map(s => `<span>${s}</span>`).join('')}</div></div>
-    <div><p class="label">${LIB.isApp ? 'Тоже в&nbsp;этом приложении' : 'В&nbsp;приложении для&nbsp;Mac и&nbsp;Windows'}</p><div class="chips">${['PSP','PlayStation 2 — скоро','Игры для Windows — скоро'].map(s => `<span>${s}</span>`).join('')}</div></div>
+    <div><p class="label">${LIB.isApp ? 'Приставки и&nbsp;DOS' : 'Работает в&nbsp;браузере'}</p><div class="chips">${['NES','SNES','Nintendo 64','Game Boy','GBA','Mega Drive','Master System','Game Gear','32X','Sega CD','PlayStation','Atari 2600','DOS'].map(s => `<span>${s}</span>`).join('')}</div></div>
+    <div><p class="label">${LIB.isApp ? 'PlayStation&nbsp;2, PSP и&nbsp;Windows' : 'В&nbsp;приложении для&nbsp;Mac и&nbsp;Windows'}</p><div class="chips">${['PSP','PlayStation 2','Игры и программы для Windows'].map(s => `<span>${s}</span>`).join('')}</div></div>
     <div class="steps">
       <div><div class="num">1</div><b>Бросьте файл</b><span class="muted" style="font-size:13px">Ром, образ диска или архив zip, RAR, 7z.</span></div>
       <div><div class="num">2</div><b>Мы узнаём систему</b><span class="muted" style="font-size:13px">Сами, по&nbsp;содержимому файла.</span></div>
       <div><div class="num">3</div><b>Пользуйтесь</b><span class="muted" style="font-size:13px">Клавиатура, геймпад или экранные кнопки.</span></div></div>
-    <div class="note"><span style="flex:1;font-weight:500;font-size:14px">Игры для Windows, PlayStation&nbsp;2 и&nbsp;PSP будут запускаться в&nbsp;приложении для Mac и&nbsp;Windows.</span><button class="btn" disabled style="opacity:.5">Приложение скоро</button></div>
+    ${LIB.isApp ? '' : '<div class="note"><span style="flex:1;font-weight:500;font-size:14px">Файлы для Windows, PlayStation&nbsp;2 и&nbsp;PSP будут запускаться в&nbsp;приложении для Mac и&nbsp;Windows.</span><button class="btn" disabled style="opacity:.5">Приложение скоро</button></div>'}
   </div>`;
 }
 function renderLibrary() {
   if (!games.length) {
     $('view').innerHTML = `<div class="lib" style="flex-direction:column"><div class="empty"><div class="ico">${ic('library', 48, 1.5)}</div>
-      <b style="font-size:26px">Здесь будут ваши файлы</b><span class="muted">Перетащите файл игры в&nbsp;это окно&nbsp;— он&nbsp;сам добавится в&nbsp;библиотеку.</span>
+      <b style="font-size:26px">Здесь будут ваши файлы</b><span class="muted">Перетащите файл в&nbsp;это окно&nbsp;— он&nbsp;сам добавится в&nbsp;библиотеку.</span>
       <button class="btn pri" data-pick>${ic('upload', 18)}Выбрать файл</button></div></div>`; return;
   }
   const counts = {}; games.forEach(g => { const s = g.sys || 'Не определено'; counts[s] = (counts[s] || 0) + 1; });
@@ -89,16 +89,16 @@ function renderLibrary() {
     <section class="main">
       <div class="tools"><label class="search">${ic('search', 18)}<input id="q" placeholder="Поиск по названию" value="${query}"></label>
         <select id="sort"><option value="recent">Недавние</option><option value="name">По названию</option><option value="size">По размеру</option></select>
-        <button class="btn pri" data-pick>${ic('plus', 18)}Добавить игру</button></div>
+        <button class="btn pri" data-pick>${ic('plus', 18)}Добавить файл</button></div>
       <div class="grid">${list.map(cardHTML).join('') || '<span class="muted">Ничего не&nbsp;найдено</span>'}</div>
-      <div class="foot"><b style="font-size:14px">${games.length} ${plural(games.length, 'игра', 'игры', 'игр')} · занято ${fmtSize(total)}</b>
+      <div class="foot"><b style="font-size:14px">${games.length} ${plural(games.length, 'файл', 'файла', 'файлов')} · занято ${fmtSize(total)}</b>
         <span class="muted" style="flex:1;font-size:13px">Перетащите файл в&nbsp;окно, чтобы добавить</span>
         <button class="btn dsec" id="clearAll">${ic('trash-2', 18)}Очистить библиотеку</button></div>
     </section></div>`;
   $('sort').value = sort;
   $('sort').onchange = e => { sort = e.target.value; renderLibrary(); };
   $('q').oninput = e => { query = e.target.value; const p = e.target.selectionStart; renderLibrary(); $('q').focus(); $('q').setSelectionRange(p, p); };
-  $('clearAll').onclick = () => confirmDlg('Очистить библиотеку?', `Все ${games.length} ${plural(games.length, 'игра', 'игры', 'игр')} ${LIB.isApp ? 'переместятся в&nbsp;Корзину' : 'будут удалены из&nbsp;браузера'}, освободится ${fmtSize(total)}.`, 'Очистить всё', async () => { await LIB.clear(); refresh(); });
+  $('clearAll').onclick = () => confirmDlg('Очистить библиотеку?', `Все ${games.length} ${plural(games.length, 'файл', 'файла', 'файлов')} ${LIB.isApp ? 'переместятся в&nbsp;Корзину' : 'будут удалены из&nbsp;браузера'}, освободится ${fmtSize(total)}.`, 'Очистить всё', async () => { await LIB.clear(); refresh(); });
 }
 function fmtDate(t) { return t ? new Date(t).toLocaleString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'; }
 function renderGame(id) {
@@ -114,11 +114,11 @@ function renderGame(id) {
         ${u ? `<div class="cvtools"><button class="btn" data-cv="pick">${ic('image-plus', 18)}Заменить</button><button class="btn" data-cv="rm">${ic('x', 18)}Убрать</button></div>`
             : `<div class="cvadd">${ic('image-plus', 36, 1.5)}<button class="btn" data-cv="pick">Добавить обложку</button><span>или перетащите картинку сюда</span></div>`}</div>
       <div class="dinfo"><h1>${g.title}</h1><div class="muted" style="font-size:16px">${g.sys || 'Система пока не определена'}</div>
-        <div class="acts"><button class="btn pri big" id="dPlay">${ic('play', 20)}Играть</button>${stateSize(g) ? `<button class="btn big" id="dCont">Продолжить с&nbsp;сохранения</button>` : ''}</div>
-        <label class="chk"><input type="checkbox" id="dCompat" ${g.compat ? 'checked' : ''}> Режим совместимости&nbsp;— если есть звук, но&nbsp;нет картинки</label>
+        <div class="acts"><button class="btn pri big" id="dPlay">${ic('play', 20)}Запустить</button>${stateSize(g) ? `<button class="btn big" id="dCont">Продолжить с&nbsp;сохранения</button>` : ''}</div>
+        <label class="chk" ${isWinSys(g.sys) ? 'hidden' : ''}><input type="checkbox" id="dCompat" ${g.compat ? 'checked' : ''}> Режим совместимости&nbsp;— если есть звук, но&nbsp;нет картинки</label>
         <hr><div class="facts">${rows.map(([a, b]) => `<span class="muted">${a}</span><b>${b}</b>`).join('')}</div>
         <div class="acts">${LIB.isApp ? `<button class="btn" id="dReveal">Показать в&nbsp;Finder</button>` : ''}<button class="btn dsec" data-del="${encodeURIComponent(g.id)}">${ic('trash-2', 18)}Удалить из&nbsp;библиотеки</button></div></div></div></div>`;
-  $('dPlay').onclick = () => launchSys(g) ? (LIB.isApp ? location.hash = '#launch/' + encodeURIComponent(g.id) : playNative(g)) : open(g.id);
+  $('dPlay').onclick = () => (elog('«Запустить»: ' + g.name + ' · система «' + (g.sys || '?') + '» → ' + (launchSys(g) || 'обычный плеер')), launchSys(g)) ? (LIB.isApp ? location.hash = '#launch/' + encodeURIComponent(g.id) : playNative(g)) : open(g.id);
   if ($('dCont')) $('dCont').onclick = () => open(g.id, true);
   if ($('dReveal')) $('dReveal').onclick = () => LIB.reveal(g.id);
   $('dCompat').onchange = e => LIB.patch(g.id, { compat: e.target.checked });
@@ -143,15 +143,15 @@ async function renderSettings() {
       <div class="gp" id="gp">${ic('gamepad-2', 24)}<div><b id="gpName">Геймпад не&nbsp;найден</b><div class="muted" style="font-size:12px" id="gpHint">Подключите геймпад и&nbsp;нажмите на&nbsp;нём любую кнопку</div></div><span id="gpOk"></span></div>
       <p class="label" style="margin-top:8px">Клавиатура</p>
       <div class="facts keys">${keys.map(([a, b]) => `<span>${a}</span><b>${b.split(' · ').map(k => `<kbd>${k}</kbd>`).join(' ')}</b>`).join('')}</div>
-      <p class="muted" style="font-size:12px">Во время игры те&nbsp;же кнопки нарисованы по&nbsp;бокам экрана&nbsp;— на&nbsp;телефоне их&nbsp;можно нажимать пальцем.</p></section>
+      <p class="muted" style="font-size:12px">Пока файл запущен, те&nbsp;же кнопки нарисованы по&nbsp;бокам экрана&nbsp;— на&nbsp;телефоне их&nbsp;можно нажимать пальцем.</p></section>
     <section><h1>Место</h1>
       <div class="facts"><span class="muted">Занято библиотекой</span><b>${fmtSize(total)}</b></div>
       <div class="meter"><i style="width:${pct}%"></i></div>
       <div class="facts"><span class="muted">Ещё можно занять</span><b>${free != null ? '≈ ' + fmtSize(free) : 'неизвестно'}</b>
         <span class="muted">Где хранится</span><b>${LIB.isApp ? 'Документы → Emulate Everything' : 'В&nbsp;этом браузере, на&nbsp;этом устройстве'}</b></div>${LIB.isApp ? '<div><button class="btn" id="revealAll">Показать в&nbsp;Finder</button></div>' : ''}
-      <p class="muted" style="font-size:12px">${LIB.isApp ? 'Это обычная папка: игры, обложки и&nbsp;сохранения лежат в&nbsp;ней файлами. Удалённое попадает в&nbsp;Корзину.' : 'Игры не&nbsp;отправляются в&nbsp;интернет. Если очистить данные браузера, библиотека пропадёт.'}</p>
+      <p class="muted" style="font-size:12px">${LIB.isApp ? 'Это обычная папка: файлы, обложки и&nbsp;сохранения лежат в&nbsp;ней файлами. Удалённое попадает в&nbsp;Корзину.' : 'Файлы не&nbsp;отправляются в&nbsp;интернет. Если очистить данные браузера, библиотека пропадёт.'}</p>
       <div><button class="btn dsec" id="clearAll2" ${games.length ? '' : 'disabled style="opacity:.5"'}>${ic('trash-2', 18)}Очистить библиотеку</button></div></section></div>`;
-  if ($('clearAll2') && games.length) $('clearAll2').onclick = () => confirmDlg('Очистить библиотеку?', `Все игры, обложки и&nbsp;сохранения будут удалены, освободится ${fmtSize(total)}.`, 'Очистить всё', async () => { await LIB.clear(); refresh(); });
+  if ($('clearAll2') && games.length) $('clearAll2').onclick = () => confirmDlg('Очистить библиотеку?', `Все файлы, обложки и&nbsp;сохранения будут удалены, освободится ${fmtSize(total)}.`, 'Очистить всё', async () => { await LIB.clear(); refresh(); });
   if ($('revealAll')) $('revealAll').onclick = () => DISK.reveal(null);
   pollPad();
 }
@@ -233,22 +233,27 @@ function ctlLegend(sys, map) {
 }
 // Which native system a game belongs to: PSP, PS2 (also big discs not recognised exactly — in practice PS2), or none
 function launchSys(g) {
+  if (isWinSys(g.sys)) return 'Windows';
   if (NATIVE_ENGINE[g.sys]) return g.sys;
   return /PS2|Большой образ/.test(g.sys || '') ? 'PS2' : null;
 }
-// Built-in engines per system: the first one is used by «Играть», the others are offered as a test link
+// Built-in engines per system: the first one is used by «Запустить», the others are offered as a test link
 const CORE_ENGINES = { PSP: [['ppsspp', 'PPSSPP']], PS2: [['pcee2', 'PCEE2'], ['play', 'Play!']] };
 function renderLaunch(id) {
   const g = games.find(x => x.id === id);
   if (!g) { location.hash = '#library'; return; }
-  const sys = launchSys(g) || 'PSP', ps2 = sys === 'PS2', engines = CORE_ENGINES[sys] || CORE_ENGINES.PSP;
+  if (isWinSys(g.sys)) { renderWinLaunch(g); return; }
+  const sys = launchSys(g);
+  // this screen is only for PSP / PS2; anything else opens the usual way (never fall back to PSP)
+  if (!CORE_ENGINES[sys]) { elog('экран запуска: система «' + (g.sys || '?') + '» не PSP/PS2 — открываю обычным путём'); open(g.id); return; }
+  const ps2 = sys === 'PS2', engines = CORE_ENGINES[sys];
   const k = NATIVE_KEYS[sys] || NATIVE_KEYS.PSP;
   const cm = ctlMap(g, sys), presets = CTL_PRESETS[sys] || CTL_PRESETS.PSP, over = (g.ctl && g.ctl.over) || {};
   const kbtn = (a, l) => `<button type="button" class="kb${over[a] ? ' mine' : ''}" data-act="${a}" title="${l}: нажмите, затем новую клавишу">${(cm.map[a] || []).map(c => `<kbd>${ctlKey(c)}</kbd>`).join('') || '<kbd>—</kbd>'}</button>`;
   $('view').innerHTML = `<div class="detail launch">
     <a class="back" href="#game/${encodeURIComponent(g.id)}">← ${g.title}</a>
     <div class="dwrap"><div class="cover big"${coverStyle(g)}><em>${g.sys}</em></div>
-      <div class="dinfo"><h1>${g.title}</h1><div class="muted" style="font-size:16px">${g.sys} · игра откроется на&nbsp;весь экран</div>
+      <div class="dinfo"><h1>${g.title}</h1><div class="muted" style="font-size:16px">${g.sys} · файл откроется на&nbsp;весь экран</div>
         <div class="ctrl">
           <div><p class="label">Клавиатура</p>
           ${presets.length > 1 ? `<div class="seg">${presets.map(([pid, name, hint]) => `<button data-preset="${pid}" class="${pid === cm.preset ? 'on' : ''}" title="${hint}">${name}</button>`).join('')}</div><p class="muted seghint">${presets.find(x => x[0] === cm.preset)[2]}</p>` : ''}
@@ -257,13 +262,13 @@ function renderLaunch(id) {
               <div class="krow"><span>Ускорить</span><b>${kbtn('fast', 'Ускорить')}</b></div></div>
             <div><div class="face">${CTL_ACTIONS[sys].find(x => x[0] === 'face')[1].map(([a, l]) => `<div class="fb"><i>${l}</i>${kbtn(a, l)}</div>`).join('')}</div>
             <div class="face sm">${CTL_ACTIONS[sys].find(x => x[0] === 'rest')[1].filter(([a]) => a !== 'fast').map(([a, l]) => `<div class="fb"><i>${l}</i>${kbtn(a, l)}</div>`).join('')}</div></div></div>
-          <p class="muted khint">Нажмите на&nbsp;клавишу, чтобы поменять её только для&nbsp;этой игры.${Object.keys(over).length ? ' <button class="altlink" id="kReset">Сбросить мои клавиши</button>' : ''}</p></div>
-          <div class="gpnote">${ic('gamepad-2', 22)}<span>Геймпад подключится сам&nbsp;— просто нажмите на&nbsp;нём кнопку в&nbsp;игре.</span></div>
+          <p class="muted khint">Нажмите на&nbsp;клавишу, чтобы поменять её только для&nbsp;этого файла.${Object.keys(over).length ? ' <button class="altlink" id="kReset">Сбросить мои клавиши</button>' : ''}</p></div>
+          <div class="gpnote">${ic('gamepad-2', 22)}<span>Геймпад подключится сам&nbsp;— просто нажмите на&nbsp;нём любую кнопку после запуска.</span></div>
         </div>
-        <div class="acts" style="align-items:center"><button class="btn pri big" data-core="${engines[0][0]}">${ic('play', 20)}Играть</button>
+        <div class="acts" style="align-items:center"><button class="btn pri big" data-core="${engines[0][0]}">${ic('play', 20)}Запустить</button>
           ${engines.slice(1).map(([e, n]) => `<button class="altlink" data-core="${e}">Другой движок (проверка): ${n}</button>`).join('')}
           ${ps2 ? '' : `<button class="altlink" id="goNative">Старый способ: PPSSPP отдельно</button>`}</div>
-        <p class="muted" style="margin:0;font-size:14px" id="nState"><kbd>Esc</kbd> — меню: продолжить или&nbsp;выйти из&nbsp;игры</p>
+        <p class="muted" style="margin:0;font-size:14px" id="nState"><kbd>Esc</kbd> — меню: продолжить или&nbsp;выйти</p>
       </div></div></div>`;
   // path B (test): the engine draws inside our own window, our own pause menu and hints
   document.querySelectorAll('[data-core]').forEach(b => b.onclick = async () => {
@@ -293,12 +298,12 @@ function renderLaunch(id) {
       const legend = [...k.pad.map(([a, b]) => a + '=' + b.join(' ')), ...k.face.map(([a, b]) => a + '=' + b), ...k.rest.map(([a, b]) => a + '=' + b), 'Пауза=Esc', 'Выход=⌘ Q'].join('|');
       await window.__TAURI__.core.invoke('launch_native', { engine: NATIVE_ENGINE[g.sys], rel: g.gameFile, legend });
       await LIB.patch(g.id, { played: Date.now(), launched: Date.now() });
-      $('nState').innerHTML = 'Игра идёт. <kbd>⌘</kbd> <kbd>Q</kbd>&nbsp;— выйти и&nbsp;вернуться сюда.';
+      $('nState').innerHTML = 'Файл запущен. <kbd>⌘</kbd> <kbd>Q</kbd>&nbsp;— выйти и&nbsp;вернуться сюда.';
     } catch (e) { $('goNative').disabled = false; toast('Не&nbsp;получилось запустить: ' + e); }
   };
 }
 async function playNative(g) {
-  if (!LIB.isApp) { toast(`Игры ${g.sys} слишком тяжёлые для браузера&nbsp;— они запускаются в&nbsp;приложении Emulate Everything для Mac и&nbsp;Windows.`); return; }
+  if (!LIB.isApp) { toast(`Файлы ${g.sys} слишком тяжёлые для браузера&nbsp;— они запускаются в&nbsp;приложении Emulate Everything для Mac и&nbsp;Windows.`); return; }
   const k = NATIVE_KEYS[g.sys] || NATIVE_KEYS.PSP;
   try {
     const legend = [...k.pad.map(([a, b]) => a + '=' + b.join(' ')), ...k.face.map(([a, b]) => a + '=' + b), ...k.rest.map(([a, b]) => a + '=' + b), 'Пауза=Esc', 'Выход=⌘ Q'].join('|');
@@ -307,6 +312,159 @@ async function playNative(g) {
     toast(`${g.title} открыта в&nbsp;отдельном окне. Esc&nbsp;— пауза, ⌘Q&nbsp;— выход.`);
   } catch (e) { toast('Не&nbsp;получилось запустить: ' + e); }
 }
+// ---- Windows programs (desktop app, through Wine). Every item has its own Windows ("bottle").
+// g.win = { bottle, kind, cands, installed, exe, mode, desktop, size }
+const WIN_MODES = [['auto', 'Обычная', 'DirectX до 9 и OpenGL — большинство игр и программ до 2010 года'], ['dxmt', 'DirectX 11', 'через Metal (DXMT) — для игр и программ поновее, только Mac с M-процессором']];
+let winWait = null, winRunning = null;
+const inv = (...a) => window.__TAURI__.core.invoke(...a);
+function winState(t) { if ($('wState')) $('wState').innerHTML = t; }
+// Merges into what is stored now (the screen may hold an older copy of the item): only the given fields change
+async function winSave(g, fields) {
+  const cur = (await LIB.all()).find(x => x.id === g.id);
+  g.win = Object.assign({}, (cur && cur.win) || g.win || {}, fields);
+  await LIB.patch(g.id, { win: g.win });
+}
+// Runs something in the item's bottle and waits until everything there has closed
+function winRun(g, target, note) {
+  const w = g.win || {};
+  const desk = w.desktop ? Math.min(1280, screen.availWidth - 80) + 'x' + Math.min(960, screen.availHeight - 120) : null;
+  return new Promise(async (ok, no) => {
+    try { await inv('win_run', { id: g.id, target, mode: w.mode || 'auto', desktop: desk, title: g.title }); }
+    catch (e) { no(e); return; }
+    winRunning = g.id; winWait = ok; winState(note); renderWinButtons();
+  });
+}
+function exeName(path) { return path.split('\\').pop(); }
+function exeDir(path) { return path.split('\\').slice(0, -1).join('\\') || path; }
+// Choice of the program to start; installers and helpers go to the end of the list
+function pickExe(g, list, title, text) {
+  return new Promise(ok => {
+    const d = $('dlg');
+    const shown = list.filter(x => !x.helper).concat(list.filter(x => x.helper)).slice(0, 12);
+    d.innerHTML = `<h2>${title}</h2><p class="muted" style="margin:0 0 12px">${text}</p>
+      <div class="exes">${shown.map((x, i) => `<button class="choice" data-i="${i}"><b>${exeName(x.path)}</b><span class="muted">${exeDir(x.path)}${x.size ? ' · ' + fmtSize(x.size) : ''}${x.installer ? ' · установщик' : x.helper ? ' · служебная' : ''}</span></button>`).join('')}</div>
+      <div class="row"><button class="btn" style="min-height:48px;flex:1" id="dNo">Отмена</button></div>`;
+    d.querySelectorAll('[data-i]').forEach(b => b.onclick = () => { d.close(); ok(shown[+b.dataset.i]); });
+    $('dNo').onclick = () => { d.close(); ok(null); };
+    d.showModal();
+  });
+}
+function askDlg(title, text, yes, no) {
+  return new Promise(ok => {
+    const d = $('dlg');
+    d.innerHTML = `<h2>${title}</h2><p class="muted" style="margin:0">${text}</p><div class="row"><button class="btn pri" style="flex:1;min-height:48px" id="dYes">${yes}</button><button class="btn" style="min-height:48px" id="dNo">${no}</button></div>`;
+    $('dYes').onclick = () => { d.close(); ok(true); }; $('dNo').onclick = () => { d.close(); ok(false); }; d.showModal();
+  });
+}
+async function winUpdateSize(g) { try { await winSave(g, { size: await inv('win_size', { id: g.id }) }); } catch (e) {} }
+// The whole way from the file to the running program: prepare → (install) → choose the program → start
+async function winPlay(g) {
+  try {
+    let w = g.win || {};
+    if (!w.bottle) {
+      winState('Готовлю Windows для&nbsp;этого файла. В&nbsp;первый раз&nbsp;— около минуты…');
+      $('wPlay').disabled = true;
+      const r = await inv('win_prepare', { id: g.id, rel: g.gameFile });
+      await winSave(g, { bottle: r.bottle, kind: r.kind, cands: r.exes });
+      await winUpdateSize(g); w = g.win;
+    }
+    if (!w.exe) {
+      const inst = (w.kind === 'disc' ? w.cands.find(x => x.autorun) : null) || w.cands.find(x => x.installer);
+      let list = w.cands.filter(x => !x.installer);
+      if (inst && !w.installed) {
+        const go = await askDlg(w.kind === 'disc' ? 'Это диск с&nbsp;установкой' : 'Это установщик',
+          `Сначала установим: откроется окно установки (${exeName(inst.path)}). Пройдите его как на&nbsp;Windows, путь установки оставьте как есть. Когда установщик закроется, мы&nbsp;найдём установленную программу.`, 'Установить', 'Отмена');
+        if (!go) { winState('Установка отменена.'); renderWinButtons(); return; }
+        await winRun(g, inst.path, 'Идёт установка в&nbsp;отдельном окне…');
+        await winSave(g, { installed: true });
+        winState('Ищу установленную программу…');
+        list = await inv('win_exes', { id: g.id });
+        if (w.kind === 'disc') list = list.concat(w.cands.filter(x => !x.installer && !x.autorun));
+        await winUpdateSize(g);
+      }
+      // the installer crashed or installed nothing: offer to unpack it without running (Inno Setup / GOG)
+      if (!list.length && inst && /^[CS]:/i.test(inst.path)) list = await winUnpack(g, inst, true);
+      if (!list.length) { winState('Не&nbsp;нашли программу для&nbsp;запуска. Если установка не&nbsp;закончилась, запустите её ещё раз.'); renderWinButtons(); return; }
+      const main = list.filter(x => !x.helper);
+      const pick = main.length === 1 ? main[0] : await pickExe(g, list, 'Что запускать?', 'Нашли несколько программ. Выберите главную&nbsp;— обычно это файл с&nbsp;названием программы. Выбор запомним, поменять можно здесь же.');
+      if (!pick) { winState('Программа не&nbsp;выбрана.'); renderWinButtons(); return; }
+      await winSave(g, { exe: pick.path });
+      renderWinLaunch(g); return winPlay(g);
+    }
+    await LIB.patch(g.id, { played: Date.now(), launched: Date.now() });
+    await winRun(g, g.win.exe, `Файл запущен в&nbsp;отдельном окне. Закрыть&nbsp;— как обычно в&nbsp;самой программе или&nbsp;<kbd>⌘</kbd> <kbd>Q</kbd> в&nbsp;её окне.`);
+  } catch (e) {
+    winState('Не&nbsp;получилось: ' + e + ' Подробности&nbsp;— в&nbsp;журнале engine-log.txt (Документы → Emulate Everything).');
+    if ($('wPlay')) $('wPlay').disabled = false;
+  }
+}
+// Unpacks an installer without running it (innoextract inside Wine); returns the programs found
+async function winUnpack(g, inst, ask) {
+  if (ask && !await askDlg('Установщик не&nbsp;справился', 'Похоже, установка не&nbsp;прошла: программа не&nbsp;найдена. Можно достать файлы из&nbsp;установщика, не&nbsp;запуская его,&nbsp;— так работает с&nbsp;большинством установщиков, в&nbsp;том числе игр GOG.', 'Распаковать', 'Отмена')) return [];
+  winState('Распаковываю установщик без&nbsp;запуска… Это может занять несколько минут.');
+  if ($('wPlay')) $('wPlay').disabled = true;
+  try {
+    const list = await inv('win_unpack', { id: g.id, target: inst.path });
+    await winSave(g, { installed: true, unpacked: true }); await winUpdateSize(g);
+    winState(list.length ? 'Распаковано.' : 'Распаковано, но&nbsp;программ внутри не&nbsp;нашли.');
+    return list;
+  } catch (e) { winState('Не&nbsp;получилось распаковать: ' + e); return []; }
+  finally { if ($('wPlay')) $('wPlay').disabled = false; }
+}
+function renderWinButtons() {
+  const run = winRunning && $('wPlay') && winRunning === $('wPlay').dataset.id;
+  if ($('wPlay')) $('wPlay').disabled = !!winRunning;
+  if ($('wKill')) $('wKill').hidden = !run;
+}
+function renderWinLaunch(g) {
+  const w = g.win || {}, mode = w.mode || 'auto';
+  $('view').innerHTML = `<div class="detail launch">
+    <a class="back" href="#game/${encodeURIComponent(g.id)}">← ${g.title}</a>
+    <div class="dwrap"><div class="cover big"${coverStyle(g)}><em>Windows</em></div>
+      <div class="dinfo"><h1>${g.title}</h1><div class="muted" style="font-size:16px">Windows · откроется в&nbsp;отдельном окне</div>
+        <div class="ctrl">
+          <div><p class="label">Что запускается</p>
+            ${w.exe ? `<div class="krow"><b>${exeName(w.exe)}</b><span class="muted" style="font-size:13px;overflow-wrap:anywhere">${exeDir(w.exe)}</span></div>
+              <p class="khint"><button class="altlink" id="wOther">Выбрать другую программу</button>${w.installed || (w.cands || []).some(x => x.installer) ? ` · <button class="altlink" id="wReinst">Запустить установку ещё раз</button>` : ''}${(w.cands || []).some(x => x.installer && /^S:/i.test(x.path)) ? ` · <button class="altlink" id="wUnpack">Распаковать установщик без&nbsp;запуска</button>` : ''}</p>`
+            : `<p class="muted" style="margin:0">Определим при первом запуске: подготовим Windows, при&nbsp;необходимости установим и&nbsp;найдём программу.</p>`}</div>
+          <div><p class="label">Графика</p>
+            <div class="seg">${WIN_MODES.map(([m, n, h]) => `<button data-mode="${m}" class="${m === mode ? 'on' : ''}" title="${h}">${n}</button>`).join('')}</div>
+            <p class="muted seghint">${WIN_MODES.find(x => x[0] === mode)[2]}</p>
+            <label class="chk"><input type="checkbox" id="wDesk" ${w.desktop ? 'checked' : ''}> Всё в&nbsp;одном окне&nbsp;— для старых игр и&nbsp;программ, которые меняют разрешение экрана</label></div>
+          <div class="gpnote">${ic('hard-drive', 22)}<span>Своя Windows для&nbsp;этого файла: ${w.bottle ? fmtSize(w.size || 0) : 'ещё не&nbsp;создана'}. Удалите файл из&nbsp;библиотеки&nbsp;— она уйдёт в&nbsp;Корзину вместе с&nbsp;ним.${w.bottle ? ` <button class="altlink" id="wShow">Показать в&nbsp;Finder</button>` : ''}</span></div>
+        </div>
+        <div class="acts" style="align-items:center"><button class="btn pri big" id="wPlay" data-id="${g.id.replace(/"/g, '&quot;')}">${ic('play', 20)}Запустить</button>
+          <button class="altlink" id="wKill" hidden>Закрыть принудительно</button></div>
+        <p class="muted" style="margin:0;font-size:14px" id="wState">${winRunning === g.id ? 'Программа открыта в&nbsp;отдельном окне.' : 'Управление&nbsp;— как в&nbsp;самой программе: клавиатура и&nbsp;мышь.'}</p>
+      </div></div></div>`;
+  renderWinButtons();
+  $('wPlay').onclick = () => winPlay(g);
+  $('wKill').onclick = async () => { winState('Закрываю…'); try { await inv('win_kill', { id: g.id }); } catch (e) { toast('' + e); } };
+  document.querySelectorAll('[data-mode]').forEach(b => b.onclick = async () => { await winSave(g, { mode: b.dataset.mode }); render(); });
+  $('wDesk').onchange = async e => { await winSave(g, { desktop: e.target.checked }); };
+  if ($('wShow')) $('wShow').onclick = () => inv('reveal', { rel: w.bottle });
+  if ($('wOther')) $('wOther').onclick = async () => {
+    let list = []; try { list = await inv('win_exes', { id: g.id }); } catch (e) {}
+    list = list.concat((w.cands || []).filter(x => !list.some(y => y.path === x.path)));
+    const pick = await pickExe(g, list, 'Что запускать?', 'Выберите программу, которая будет открываться по&nbsp;кнопке «Запустить».');
+    if (pick) { await winSave(g, { exe: pick.path }); render(); }
+  };
+  if ($('wUnpack')) $('wUnpack').onclick = async () => {
+    const inst = (w.cands || []).find(x => x.installer); const list = await winUnpack(g, inst, false);
+    if (!list.length) return;
+    const pick = list.filter(x => !x.helper).length === 1 ? list.filter(x => !x.helper)[0] : await pickExe(g, list, 'Что запускать?', 'Установщик распакован. Выберите главную программу.');
+    if (pick) { await winSave(g, { exe: pick.path }); renderWinLaunch(Object.assign(g, { win: g.win })); }
+  };
+  if ($('wReinst')) $('wReinst').onclick = async () => { await winSave(g, { installed: false, exe: null }); winPlay(g); };
+}
+if (LIB.isApp) window.__TAURI__.event.listen('win-closed', async e => {
+  const id = e.payload && e.payload.id, done = winWait; winWait = null; winRunning = null;
+  const g = games.find(x => x.id === id);
+  if (g) await winUpdateSize(g);
+  if (done) done(e.payload);
+  if (view() === 'launch') { winState('Программа закрылась.'); renderWinButtons(); }
+  refresh();
+});
 function toast(t) { let d = $('toast'); if (!d) { d = document.createElement('div'); d.id = 'toast'; document.body.append(d); }
   d.innerHTML = t; d.classList.add('on'); clearTimeout(d.tm); d.tm = setTimeout(() => d.classList.remove('on'), 5000); }
 function confirmDlg(title, text, ok, fn) {
@@ -322,13 +480,13 @@ function infoDialog(title, text) {
 }
 function heavyDialog(f, h) {
   const d = $('dlg');
-  const what = h.sys === 'PSP' ? 'игра для&nbsp;PSP' : h.sys === 'PS2 или PSP' ? 'игра для&nbsp;PS2 или&nbsp;PSP' : 'большой образ диска';
+  const what = h.sys === 'PSP' ? 'файл для&nbsp;PSP' : h.sys === 'PS2 или PSP' ? 'файл для&nbsp;PS2 или&nbsp;PSP' : 'большой образ диска';
   d.innerHTML = `<p class="muted" style="margin:0 0 6px;color:#2e7d32;font-weight:700">Узнали: ${what}</p>
     <h2 style="overflow-wrap:anywhere">${cleanTitle(f.name)}</h2><p class="muted" style="margin:0 0 14px">${fmtSize(f.size)}</p>
-    <div class="note" style="flex-direction:column;align-items:flex-start;gap:6px"><b>Эта игра запускается в&nbsp;приложении</b>
+    <div class="note" style="flex-direction:column;align-items:flex-start;gap:6px"><b>Этот файл запускается в&nbsp;приложении</b>
     <span class="muted" style="font-size:14px">${h.sys === 'PSP' ? 'PSP' : 'PS2 и&nbsp;PSP'} слишком тяжёлые для браузера. В&nbsp;бесплатном приложении Emulate Everything для&nbsp;Mac и&nbsp;Windows этот же файл откроется как есть${h.archive ? '&nbsp;— даже в&nbsp;архиве' : ''}.</span></div>
     <div class="row"><button class="btn pri" style="flex:1;min-height:48px;opacity:.55" disabled>Приложение скоро</button><button class="btn" style="min-height:48px" id="dNo">Понятно</button></div>
-    <p class="muted" style="font-size:12px;margin:12px 0 0">В&nbsp;браузере такую игру не&nbsp;сохраняем, чтобы не&nbsp;занимать память впустую.</p>`;
+    <p class="muted" style="font-size:12px;margin:12px 0 0">В&nbsp;браузере такой файл не&nbsp;сохраняем, чтобы не&nbsp;занимать память впустую.</p>`;
   $('dNo').onclick = () => d.close(); d.showModal();
 }
 // Desktop app: archives with disc images are unpacked into the Games folder, the archive goes to the Trash
@@ -343,10 +501,23 @@ async function unpackInApp(item, h) {
     return it;
   } catch (e) { if (/passphrase|password|encrypt/i.test(String(e))) infoDialog('Архив с&nbsp;паролем', 'Распакуйте его программой для архивов, введите пароль и&nbsp;бросьте сюда то, что внутри.'); else toast('Не&nbsp;получилось распаковать: ' + e); return null; }
 }
+function reportError(where, e) {
+  const t = (e && (e.stack || e.message)) || String(e);
+  toast('Ошибка (' + where + '): ' + String(e && e.message || e).slice(0, 200));
+  try { LIB.isApp && window.__TAURI__.core.invoke('core_log', { text: 'ошибка ' + where + ': ' + t }); } catch (x) {}
+}
+addEventListener('error', e => reportError('страница', e.error || e.message));
+addEventListener('unhandledrejection', e => reportError('страница', e.reason));
+// a line in engine-log.txt (app only)
+function elog(text) { try { if (LIB.isApp) window.__TAURI__.core.invoke('core_log', { text }); } catch (x) {} }
 async function addFiles(files) {
+  try { if (LIB.isApp) window.__TAURI__.core.invoke('core_log', { text: 'добавляю: ' + files.map(f => f.name + ' (' + f.size + ' Б)').join(', ') }); } catch (x) {}
+  try { return await addFilesInner(files); } catch (e) { reportError('добавление файла', e); }
+}
+async function addFilesInner(files) {
   const skip = files.filter(f => NOT_GAME.test(f.name.split('.').pop()));
   files = files.filter(f => !skip.includes(f));
-  if (skip.length) toast(`${skip.length === 1 ? '«' + skip[0].name + '»&nbsp;— это не&nbsp;игра и&nbsp;не&nbsp;программа' : 'Пропущено файлов: ' + skip.length + '&nbsp;— это не&nbsp;игры и&nbsp;не&nbsp;программы'}, в&nbsp;библиотеку не&nbsp;добавлен${skip.length === 1 ? '' : 'ы'}.`);
+  if (skip.length) toast(`${skip.length === 1 ? '«' + skip[0].name + '»&nbsp;— такие файлы мы не&nbsp;запускаем, в&nbsp;библиотеку он&nbsp;не&nbsp;добавлен' : 'Пропущено файлов: ' + skip.length + '&nbsp;— такие файлы мы не&nbsp;запускаем, в&nbsp;библиотеку они не&nbsp;добавлены'}.`);
   if (!files.length) return;
   // heavy disc games (PSP / PS2): in the browser explain instead of failing; in the app unpack and keep
   const kept = [];
@@ -354,6 +525,10 @@ async function addFiles(files) {
     const r = await inspectFile(f);
     if (r && r.kind === 'password') { infoDialog('Архив с&nbsp;паролем', `«${f.name}» защищён паролем, и&nbsp;мы не&nbsp;можем заглянуть внутрь. Распакуйте его программой для архивов (на&nbsp;Mac подойдёт «The Unarchiver» или Keka), введите пароль, а&nbsp;потом бросьте сюда то, что внутри&nbsp;— или пересоберите архив без пароля.`); continue; }
     if (r && r.kind === 'unsupported') { infoDialog('Этот формат пока не&nbsp;открывается', r.msg); continue; }
+    if (r && r.kind === 'windows') {
+      if (!LIB.isApp) { infoDialog('Это программа для&nbsp;Windows', `«${f.name}» запускается в&nbsp;бесплатном приложении Emulate Everything для&nbsp;Mac. В&nbsp;браузере Windows-программы работают слишком медленно, поэтому здесь её не&nbsp;сохраняем.`); continue; }
+      kept.push({ f, h: null, win: true }); continue;
+    }
     let h = r && r.kind === 'heavy' ? r : null;
     // app: a CD image inside an archive may be a PS2 CD — unpacked and checked inside (kept as is if it isn't)
     if (!h && LIB.isApp && r && r.kind === 'cd-archive') h = { kind: 'heavy', sys: null, archive: true, onlyPs2: true };
@@ -363,8 +538,9 @@ async function addFiles(files) {
   if (!kept.length) return;
   files = kept.map(x => x.f);
   let last;
-  for (const { f, h } of kept) {
+  for (const { f, h, win } of kept) {
     last = await LIB.add(f);
+    if (win && last.sys !== 'Windows') last = await LIB.patch(last.id, { sys: 'Windows' }) || last;
     if (h && LIB.isApp) last = await unpackInApp(last, h) || last;
   }
   if (files.length === 1 && last) { await refresh(); location.hash = '#game/' + encodeURIComponent(last.id); return; }
@@ -377,7 +553,7 @@ document.addEventListener('click', e => {
   if (!t) return;
   if (t.matches('[data-pick]')) $('pick').click();
   else if (t.matches('[data-del]')) { e.stopPropagation(); const g = games.find(x => x.id === decodeURIComponent(t.dataset.del));
-    confirmDlg(`Удалить «${g.title}»?`, `Игра${coverSize(g) || stateSize(g) ? ' вместе с&nbsp;обложкой и&nbsp;сохранением' : ''} ${LIB.isApp ? 'переместится в&nbsp;Корзину' : 'будет удалена из&nbsp;браузера'}, освободится ${fmtSize(itemSize(g))}.`, 'Удалить', async () => { await LIB.remove(g.id); if (view() === 'game') location.hash = '#library'; refresh(); }); }
+    confirmDlg(`Удалить «${g.title}»?`, `Файл${coverSize(g) || stateSize(g) ? ' вместе с&nbsp;обложкой и&nbsp;сохранением' : ''} ${LIB.isApp ? 'переместится в&nbsp;Корзину' : 'будет удалён из&nbsp;браузера'}, освободится ${fmtSize(itemSize(g))}.`, 'Удалить', async () => { await LIB.remove(g.id); if (view() === 'game') location.hash = '#library'; refresh(); }); }
   else if (t.matches('[data-f]')) { filter = t.dataset.f; renderLibrary(); }
   else if (t.matches('nav a')) location.hash = t.dataset.v === 'home' ? '' : '#' + t.dataset.v;
   else if (t.matches('.card')) location.hash = '#game/' + t.dataset.id;
@@ -386,7 +562,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.ma
 $('pick').onchange = e => { e.target.files.length && addFiles([...e.target.files]); e.target.value = ''; };
 ['dragenter', 'dragover'].forEach(t => addEventListener(t, e => { e.preventDefault(); document.body.classList.add('over'); }));
 ['dragleave', 'drop'].forEach(t => addEventListener(t, e => { e.preventDefault(); if (t === 'drop' || !e.relatedTarget) document.body.classList.remove('over'); }));
-addEventListener('drop', e => e.dataTransfer.files.length && addFiles([...e.dataTransfer.files]));
+addEventListener('drop', e => { if (LIB.isApp) try { window.__TAURI__.core.invoke('core_log', { text: 'перетащили файлов: ' + e.dataTransfer.files.length }); } catch (x) {} e.dataTransfer.files.length && addFiles([...e.dataTransfer.files]); });
 addEventListener('hashchange', render);
 // iPhone in Safari: suggest adding to the Home Screen (full screen, and Safari won't wipe the library)
 (function () {
@@ -395,7 +571,7 @@ addEventListener('hashchange', render);
   let seen = false; try { seen = localStorage.getItem('ee-a2hs') === '1'; } catch (e) {}
   if (!ios || standalone || seen || LIB.isApp) return;
   const d = document.createElement('div'); d.className = 'a2hs';
-  d.innerHTML = '<b>Установите на&nbsp;экран «Домой»</b><span>Нажмите <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline;vertical-align:-3px"><path d="M12 2v13"/><path d="m16 6-4-4-4 4"/><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/></svg> «Поделиться» внизу Safari, затем «На&nbsp;экран Домой». Игры откроются во&nbsp;весь экран, а&nbsp;библиотека не&nbsp;сотрётся.</span><button type="button" aria-label="Закрыть">✕</button>';
+  d.innerHTML = '<b>Установите на&nbsp;экран «Домой»</b><span>Нажмите <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline;vertical-align:-3px"><path d="M12 2v13"/><path d="m16 6-4-4-4 4"/><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/></svg> «Поделиться» внизу Safari, затем «На&nbsp;экран Домой». Файлы откроются во&nbsp;весь экран, а&nbsp;библиотека не&nbsp;сотрётся.</span><button type="button" aria-label="Закрыть">✕</button>';
   d.querySelector('button').onclick = () => { d.remove(); try { localStorage.setItem('ee-a2hs', '1'); } catch (e) {} };
   document.body.append(d);
 })();
@@ -410,7 +586,7 @@ if (LIB.isApp) {
   };
   pullOpened();
   window.__TAURI__.event.listen('open-files', pullOpened);
-  window.__TAURI__.event.listen('engine-closed', () => { if ($('goNative')) { $('goNative').disabled = false; $('nState').innerHTML = '<kbd>Esc</kbd> — меню: продолжить или&nbsp;выйти из&nbsp;игры'; } refresh(); });
+  window.__TAURI__.event.listen('engine-closed', () => { if ($('goNative')) { $('goNative').disabled = false; $('nState').innerHTML = '<kbd>Esc</kbd> — меню: продолжить или&nbsp;выйти'; } refresh(); });
 }
 refresh();
 </script>

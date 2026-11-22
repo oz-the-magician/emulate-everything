@@ -1,9 +1,10 @@
 // Emulate Everything — desktop shell.
 // Shows the same interface as the website; in addition it keeps the library as
-// ordinary files in Documents/Emulate Everything (Игры, Обложки, Сохранения).
+// ordinary files in Documents/Emulate Everything (Файлы, Обложки, Сохранения).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod retro;
+mod wine;
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -14,11 +15,47 @@ use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutSt
 #[derive(Default)]
 struct Opened { pending: Mutex<Vec<String>>, allowed: Mutex<Vec<String>> }
 
-const SUBDIRS: [&str; 3] = ["Игры", "Обложки", "Сохранения"];
+const SUBDIRS: [&str; 3] = ["Файлы", "Обложки", "Сохранения"];
+static MIGRATE: std::sync::Once = std::sync::Once::new();
+
+// 26-11-21: the folder «Игры» became «Файлы» (the app runs any files, not only games).
+// An older library is moved over once: the folder, the paths in library.json and the S: drive links of Windows bottles.
+fn migrate_files_dir(r: &std::path::Path) {
+    let old = r.join("Игры");
+    let new = r.join("Файлы");
+    if !old.is_dir() { return; }
+    if !new.exists() {
+        if std::fs::rename(&old, &new).is_err() { return; }
+    } else {
+        // both exist: move the old items over one by one, never overwriting anything
+        if let Ok(rd) = std::fs::read_dir(&old) { for e in rd.flatten() {
+            let to = new.join(e.file_name());
+            if !to.exists() { let _ = std::fs::rename(e.path(), to); }
+        } }
+        let _ = std::fs::remove_dir(&old); // only succeeds if it is empty now
+    }
+    let lj = r.join("library.json");
+    if let Ok(t) = std::fs::read_to_string(&lj) {
+        if t.contains("\"Игры/") {
+            let tmp = lj.with_extension("tmp");
+            if std::fs::write(&tmp, t.replace("\"Игры/", "\"Файлы/")).is_ok() { let _ = std::fs::rename(&tmp, &lj); }
+        }
+    }
+    if let Ok(rd) = std::fs::read_dir(r.join("Windows")) { for e in rd.flatten() {
+        let s = e.path().join("dosdevices").join("s:");
+        if let Ok(t) = std::fs::read_link(&s) {
+            if let Ok(rest) = t.strip_prefix(&old) {
+                let _ = std::fs::remove_file(&s);
+                #[cfg(unix)] { let _ = std::os::unix::fs::symlink(new.join(rest), &s); }
+            }
+        }
+    } }
+}
 
 fn root() -> Result<PathBuf, String> {
     let docs = dirs::document_dir().ok_or("no Documents folder")?;
     let r = docs.join("Emulate Everything");
+    MIGRATE.call_once(|| migrate_files_dir(&r));
     for d in SUBDIRS { std::fs::create_dir_all(r.join(d)).map_err(|e| e.to_string())?; }
     Ok(r)
 }
@@ -236,7 +273,7 @@ fn extract_game(rel: String, only_ps2: Option<bool>) -> Result<serde_json::Value
     let only_ps2 = only_ps2.unwrap_or(false);
     let arc = inside(&rel)?;
     let stem = arc.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "game".into());
-    let dest_rel = format!("Игры/{}", stem);
+    let dest_rel = format!("Файлы/{}", stem);
     let dest = inside(&dest_rel)?;
     std::fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
     let out = std::process::Command::new("tar").arg("-xf").arg(&arc).arg("-C").arg(&dest).output().map_err(|e| e.to_string())?;
@@ -390,7 +427,7 @@ async fn core_input(buttons: u32, ax: i32, ay: i32, rx: Option<i32>, ry: Option<
 
 // A note from the game page into the engine log
 #[tauri::command]
-async fn core_log(text: String) { retro::page_note(&text); }
+async fn core_log(text: String) { if let Ok(r) = root() { retro::ensure_log(&r.join("engine-log.txt")); } retro::page_note(&text); }
 
 #[tauri::command]
 async fn core_pause(on: bool) { retro::shared().paused.store(on, std::sync::atomic::Ordering::SeqCst); }
@@ -407,6 +444,85 @@ async fn core_status() -> serde_json::Value {
     serde_json::json!({ "running": s.running.load(std::sync::atomic::Ordering::SeqCst), "error": s.error.lock().unwrap().clone() })
 }
 
+// ---------- Windows programs through Wine (Mac) ----------
+// Wine lives in the bundle (Resources/engines/wine: runtime + dxmt), put there by pack-wine.sh after the build;
+// while developing it is taken straight from desktop/engines-wine.
+fn wine_paths(app: &tauri::AppHandle) -> Result<wine::Paths, String> {
+    let res = app.path().resource_dir().map_err(|e| e.to_string())?.join("engines").join("wine");
+    let dev = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../engines-wine"));
+    let base = if res.join("runtime").exists() { res } else { dev };
+    Ok(wine::Paths { wine: base.join("runtime"), dxmt: base.join("dxmt"), tools: base.join("tools"), lib_root: root()? })
+}
+static WIN_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+// Prepares the item's own Windows (first time ~1 minute) and lists what can be started
+#[tauri::command]
+async fn win_prepare(app: tauri::AppHandle, id: String, rel: String) -> Result<serde_json::Value, String> {
+    let p = wine_paths(&app)?;
+    let src = inside(&rel)?;
+    retro::log_open(&root()?.join("engine-log.txt"), &format!("Wine · подготовка · {}", src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
+    let r = tauri::async_runtime::spawn_blocking(move || wine::prepare(&p, &id, &src)).await.map_err(|e| e.to_string())?;
+    if let Err(e) = &r { retro::wine_note(&format!("не получилось: {e}")); }
+    r
+}
+
+// Programs found in C: after an installer has run
+#[tauri::command]
+async fn win_exes(id: String) -> Result<serde_json::Value, String> {
+    let b = root()?.join(wine::bottle_rel(&id));
+    Ok(tauri::async_runtime::spawn_blocking(move || serde_json::Value::Array(wine::installed_exes(&b))).await.map_err(|e| e.to_string())?)
+}
+
+#[tauri::command]
+async fn win_size(id: String) -> Result<u64, String> {
+    let b = root()?.join(wine::bottle_rel(&id));
+    tauri::async_runtime::spawn_blocking(move || wine::dir_size(&b)).await.map_err(|e| e.to_string())
+}
+
+// Starts a program in its bottle, in its own window; the page hears "win-closed" when everything in the bottle has ended
+#[tauri::command]
+fn win_run(app: tauri::AppHandle, id: String, target: String, mode: String, desktop: Option<String>, title: String) -> Result<(), String> {
+    use std::sync::atomic::Ordering::SeqCst;
+    if WIN_BUSY.swap(true, SeqCst) { return Err("уже открыта другая программа Windows — сначала закройте её".into()); }
+    let p = match wine_paths(&app) { Ok(p) => p, Err(e) => { WIN_BUSY.store(false, SeqCst); return Err(e); } };
+    retro::log_open(&root()?.join("engine-log.txt"), &format!("Wine · {title} · {target} · графика {mode}{}", desktop.as_deref().map(|d| format!(" · окно {d}")).unwrap_or_default()));
+    let mut child = match wine::run(&p, &id, &target, &mode, desktop.as_deref()) {
+        Ok(c) => c,
+        Err(e) => { WIN_BUSY.store(false, SeqCst); retro::wine_note(&format!("не запустилось: {e}")); return Err(e); }
+    };
+    std::thread::spawn(move || {
+        let code = child.wait().ok().and_then(|s| s.code());
+        retro::wine_note(&format!("программа закрылась (код {:?}), жду остальные процессы", code));
+        wine::wait_all(&p, &id);
+        retro::wine_note("Wine остановлен");
+        WIN_BUSY.store(false, SeqCst);
+        let _ = app.emit("win-closed", serde_json::json!({ "id": id, "code": code }));
+    });
+    Ok(())
+}
+
+// An installer that crashes under Wine: unpack it without running (Inno Setup, via innoextract)
+#[tauri::command]
+async fn win_unpack(app: tauri::AppHandle, id: String, target: String) -> Result<serde_json::Value, String> {
+    use std::sync::atomic::Ordering::SeqCst;
+    if WIN_BUSY.swap(true, SeqCst) { return Err("сейчас открыта программа Windows — сначала закройте её".into()); }
+    let p = match wine_paths(&app) { Ok(p) => p, Err(e) => { WIN_BUSY.store(false, SeqCst); return Err(e); } };
+    if let Ok(r) = root() { retro::log_open(&r.join("engine-log.txt"), &format!("Wine · распаковка установщика · {target}")); }
+    let r = tauri::async_runtime::spawn_blocking(move || wine::inno_unpack(&p, &id, &target)).await.map_err(|e| e.to_string());
+    WIN_BUSY.store(false, SeqCst);
+    let r = r?;
+    match &r { Ok(v) => retro::wine_note(&format!("распаковано, программ найдено: {}", v.len())), Err(e) => retro::wine_note(&format!("не получилось: {e}")) }
+    r.map(serde_json::Value::Array)
+}
+
+// "Close by force": ends everything running in this item's Windows
+#[tauri::command]
+async fn win_kill(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    let p = wine_paths(&app)?;
+    retro::wine_note("закрыть принудительно");
+    tauri::async_runtime::spawn_blocking(move || wine::kill(&p, &id)).await.map_err(|e| e.to_string())
+}
+
 fn main() {
     let app = tauri::Builder::default()
         .manage(Opened::default())
@@ -417,7 +533,8 @@ fn main() {
             }
         }).build())
         .invoke_handler(tauri::generate_handler![lib_root, read_text, write_text, write_bytes, trash, reveal, take_opened, read_external, launch_native, extract_game,
-            core_start, core_frame, core_input, core_pause, core_stop, core_status, core_log])
+            core_start, core_frame, core_input, core_pause, core_stop, core_status, core_log,
+            win_prepare, win_exes, win_size, win_run, win_kill, win_unpack])
         .build(tauri::generate_context!())
         .expect("error while running Emulate Everything");
     #[allow(unused_variables)]

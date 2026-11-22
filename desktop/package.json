@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "scripts": {
     "sync": "rsync -a --delete --exclude .git --exclude README.md --exclude .nojekyll --exclude desktop --exclude serve.py --exclude _to_delete ../ www/ && mkdir -p www/engines/ejs && rsync -a ejs/ www/engines/ejs/",
-    "build": "npm run sync && bash prep-engines.sh && touch src-tauri/src/main.rs && tauri build --bundles app",
+    "build": "npm run sync && bash prep-engines.sh && touch src-tauri/src/main.rs && tauri build --bundles app && bash pack-wine.sh",
     "dev": "npm run sync && tauri dev",
     "clean": "rm -rf src-tauri/target",
     "fetch-engines": "bash fetch-ejs.sh"

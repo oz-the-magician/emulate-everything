@@ -118,7 +118,7 @@
   <div class="muted">Файл не покидает устройство. Проверяем: распознавание и запуск.</div>
 
   <div id="drop">
-    <p style="font-size:18px;font-weight:600;margin:0 0 12px">Перетащите сюда ром, программу DOS или zip с игрой DOS</p>
+    <p style="font-size:18px;font-weight:600;margin:0 0 12px">Перетащите сюда ром, программу DOS или zip с&nbsp;программой DOS</p>
     <label class="btn">Выбрать файл<input id="pick" type="file" hidden></label>
   </div>
 
@@ -127,7 +127,7 @@
     <h2 id="title"></h2>
     <table id="facts"></table>
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
-      <button id="play">Играть</button>
+      <button id="play">Запустить</button>
       <a href="#" id="otherLink" class="muted" style="font-size:14px">Я знаю, что это другое</a>
       <select id="manual" style="display:none"></select>
       <button class="sec" id="anotherFile" onclick="location.reload()">Другой файл</button><a class="cancel" href="index.html#library" id="cancelLink">Отмена</a><button type="button" class="dbgBtn" onclick="document.body.classList.toggle('dbg')">Журнал</button>
@@ -159,8 +159,8 @@ function dlog(msg, lv) {
 ['log','info','warn','error'].forEach(k => { const o = console[k].bind(console);
   console[k] = (...a) => { o(...a); try { const m0 = a.map(x => typeof x === 'string' ? x : '').join(' ');
       // the engine could not open the file: it then shows its own service menu (RetroArch) instead of the game — hide it
-      if (/Failed to load content|Content loading failed|failed to load game/i.test(m0)) setTimeout(()=>{ const b=$('gameBox'); if(b) b.style.visibility='hidden'; const h=$('gHint'); if(h){ h.innerHTML='<b style="font-size:20px">Игра не&nbsp;запустилась</b><br>Эта приставка не&nbsp;смогла открыть файл. Возможно, выбрана не&nbsp;та приставка или&nbsp;файл повреждён. Нажмите «В&nbsp;библиотеку» и&nbsp;попробуйте другую.'; h.style.color='#c0392b'; } try { EJS_emulator.pause && EJS_emulator.pause(); } catch(e){} },0);
-      if (String(a[0]).includes('Failed to start game')) setTimeout(()=>{ const h=$('gHint'); if(h){ h.textContent='Игра не запустилась. Возможно, файл повреждён или выбрана не та приставка. Нажмите «Выйти» и попробуйте другую.'; h.style.color='#c0392b'; } },0); dlog('console.' + k + ': ' + a.map(x => typeof x === 'string' ? x : (x && x.message) || JSON.stringify(x)).join(' '), k==='error'?'err':k==='warn'?'warn':''); } catch(e){} }; });
+      if (/Failed to load content|Content loading failed|failed to load game/i.test(m0)) setTimeout(()=>{ const b=$('gameBox'); if(b) b.style.visibility='hidden'; const h=$('gHint'); if(h){ h.innerHTML='<b style="font-size:20px">Файл не&nbsp;запустился</b><br>Эта приставка не&nbsp;смогла открыть файл. Возможно, выбрана не&nbsp;та приставка или&nbsp;файл повреждён. Нажмите «В&nbsp;библиотеку» и&nbsp;попробуйте другую.'; h.style.color='#c0392b'; } try { EJS_emulator.pause && EJS_emulator.pause(); } catch(e){} },0);
+      if (String(a[0]).includes('Failed to start game')) setTimeout(()=>{ const h=$('gHint'); if(h){ h.textContent='Файл не запустился. Возможно, он повреждён или выбрана не та приставка. Нажмите «Выйти» и попробуйте другую.'; h.style.color='#c0392b'; } },0); dlog('console.' + k + ': ' + a.map(x => typeof x === 'string' ? x : (x && x.message) || JSON.stringify(x)).join(' '), k==='error'?'err':k==='warn'?'warn':''); } catch(e){} }; });
 window.addEventListener('error', e => {
   if (e.target && e.target !== window && (e.target.src || e.target.href)) dlog('НЕ ЗАГРУЗИЛСЯ ресурс: ' + (e.target.src || e.target.href), 'err');
   else dlog('ОШИБКА: ' + e.message + ' (' + (e.filename||'') + ':' + (e.lineno||'') + ')', 'err');
@@ -199,6 +199,8 @@ const SYSTEMS = {
   win16:    {name:'Windows 3.x',            engine:'none'},
   win32:    {name:'Windows 95 и новее',     engine:'none'},
 };
+// name stored in the library: every Windows variant is just «Windows» (the app routes by it)
+const libSys = k => SYSTEMS[k].engine === 'none' ? 'Windows' : SYSTEMS[k].name;
 const EXT = {nes:'nes',fds:'nes',sfc:'snes',smc:'snes',n64:'n64',z64:'n64',v64:'n64',gb:'gb',gbc:'gb',gba:'gba',
   md:'md',gen:'md',smd:'md',sms:'sms',gg:'gg','32x':'s32x',a26:'a2600',a78:'a7800',lnx:'lynx',pce:'pce',
   ngp:'ngp',ngc:'ngp',ws:'ws',wsc:'ws',col:'coleco',cue:'psx',chd:'psx',pbp:'psx',exe:'dos',com:'dos',bat:'dos'};
@@ -264,7 +266,7 @@ async function handle(file) {
       const zb = await z.generateAsync({type:'blob'});
       return handle(new File([zb], file.name.replace(/(\.tar)?\.(rar|7z|tar|tgz|gz|xz|txz|bz2|tbz2|zst)$/i,'') + '.zip'));
     } catch (e) { dlog('Не удалось распаковать ' + kind + ': ' + (e && e.message || e), 'err');
-      return showNote(file.name, 'Не получилось открыть архив ' + kind + '. Возможно, он защищён паролем или повреждён. Распакуйте его двойным щелчком и перетащите сюда файл игры.'); }
+      return showNote(file.name, 'Не получилось открыть архив ' + kind + '. Возможно, он защищён паролем или повреждён. Распакуйте его двойным щелчком и перетащите сюда то, что внутри.'); }
   }
   if (!isZip) return finalize(file, file.name, bytes, sniff(bytes, file.name));
 
@@ -320,7 +322,7 @@ function showNote(name, text) {
 }
 function showChoices(name, found) {
   if (typeof LIB_ID !== 'undefined' && LIB_ID) return showChoicesLib(name, found);
-  showNote(name, 'В архиве несколько игр. Какую запустить?');
+  showNote(name, 'В архиве несколько файлов. Какой запустить?');
   const box = document.createElement('div'); box.style.cssText='display:flex;flex-direction:column;gap:8px;margin-bottom:12px';
   found.forEach(x => { const b=document.createElement('button'); b.className='sec'; b.type='button';
     b.textContent = (x.r.title || x.f.name.split('/').pop()) + ' — ' + SYSTEMS[x.r.sys].name;
@@ -331,12 +333,12 @@ function showChoices(name, found) {
 async function showChoicesLib(name, found) {
   // все игры из архива становятся отдельными играми библиотеки, сам архив убираем
   const items = [];
-  for (const x of found) { const base = x.f.name.split('/').pop(); const it = await LIB.add(new File([x.inner], base)); await LIB.patch(it.id, { sys: SYSTEMS[x.r.sys].name, title: x.r.title || it.title }); items.push({ it, x }); }
+  for (const x of found) { const base = x.f.name.split('/').pop(); const it = await LIB.add(new File([x.inner], base)); await LIB.patch(it.id, { sys: libSys(x.r.sys), title: x.r.title || it.title }); items.push({ it, x }); }
   await LIB.remove(LIB_ID);
   showNote(name, '');
   document.querySelectorAll('.note').forEach(n => n.remove());
   $('sysline').innerHTML = '<b style="color:#2e7d32">Все ' + items.length + ' добавлены в библиотеку</b>';
-  $('title').textContent = 'В архиве ' + items.length + ' ' + (items.length < 5 ? 'игры' : 'игр');
+  $('title').textContent = 'В архиве ' + items.length + ' ' + (items.length < 5 ? 'файла' : 'файлов');
   const box = document.createElement('div'); box.style.cssText = 'display:flex;flex-direction:column;gap:8px;margin:8px 0 16px';
   box.insertAdjacentHTML('beforeend', '<div class="muted" style="margin-bottom:4px">Во что сыграть сейчас?</div>');
   items.forEach(({ it, x }) => { const b = document.createElement('button'); b.className = 'choice'; b.type = 'button';
@@ -359,8 +361,12 @@ function finalize(blob, name, bytes, res) {
   if (!picked.sys) { $('play').style.display='none'; $('manual').style.display='inline-block'; $('otherLink').style.display='none'; }
   $('manual').onchange = e => { if (!e.target.value) return; picked.sys = e.target.value; $('play').style.display = SYSTEMS[picked.sys].engine==='none' ? 'none' : ''; $('sysline').textContent = 'Выбрано вручную: ' + SYSTEMS[picked.sys].name; };
   $('otherLink').onclick = e => { e.preventDefault(); $('manual').style.display='inline-block'; $('otherLink').style.display='none'; };
+  // in the desktop app a Windows program goes to its own launch screen (Wine) instead of this browser player
+  if (picked.sys && SYSTEMS[picked.sys].engine==='none' && LIB_ID && typeof LIB !== 'undefined' && LIB.isApp) {
+    LIB.patch(LIB_ID, { sys: 'Windows' }).then(() => location.replace('index.html#launch/' + encodeURIComponent(LIB_ID))); return;
+  }
   if (picked.sys && SYSTEMS[picked.sys].engine==='none') { $('play').style.display='none';
-    $('facts').insertAdjacentHTML('afterend', '<div class="note" style="font-size:16px;margin:4px 0 12px;padding:16px;border-radius:10px;background:#f2f2f2"><b style="font-size:20px">Это игра для&nbsp;Windows</b><p style="margin:8px 0 12px">В&nbsp;браузере Windows-игры работают медленно и&nbsp;ненадёжно. Она запустится в&nbsp;бесплатном приложении для&nbsp;Mac и&nbsp;Windows&nbsp;— оно скоро появится. Игра останется в&nbsp;библиотеке и&nbsp;будет ждать.</p><a href="index.html#library" style="font-weight:600">← Назад в&nbsp;библиотеку</a></div>'); }
+    $('facts').insertAdjacentHTML('afterend', '<div class="note" style="font-size:16px;margin:4px 0 12px;padding:16px;border-radius:10px;background:#f2f2f2"><b style="font-size:20px">Это файл для&nbsp;Windows</b><p style="margin:8px 0 12px">В&nbsp;браузере Windows-программы работают медленно и&nbsp;ненадёжно. Он&nbsp;запустится в&nbsp;бесплатном приложении для&nbsp;Mac и&nbsp;Windows&nbsp;— оно скоро появится. Файл останется в&nbsp;библиотеке и&nbsp;будет ждать.</p><a href="index.html#library" style="font-weight:600">← Назад в&nbsp;библиотеку</a></div>'); }
   if (res && /по расширению/.test(res.how) && ['chd','cue','iso','bin'].includes(ext(name))) {
     picked.sys = null; $('play').style.display='none'; $('otherLink').style.display='none';
     $('sysline').textContent = 'Это образ диска — для какой приставки?';
@@ -382,7 +388,7 @@ async function biosPut(k,v){ const db=await idb(); return new Promise(ok=>{ cons
 function askBios(k){ return new Promise(ok=>{ const info=BIOS_INFO[k];
   document.querySelectorAll('.note').forEach(n=>n.remove());
   const box=document.createElement('div'); box.className='note'; box.style.cssText='border:2px dashed #8a8a8a;border-radius:12px;padding:16px;margin:4px 0 12px;font-size:15px;line-height:1.45;background:#fff';
-  box.innerHTML='<b>Разовая настройка: '+info.name+'</b><br>Для этой приставки нужен '+info.hint+'. Его, как и игру, приносите вы. Перетащите файл сюда или выберите — мы запомним его, и дальше игры будут запускаться сразу.<br><input type="file" style="margin-top:10px">';
+  box.innerHTML='<b>Разовая настройка: '+info.name+'</b><br>Для этой приставки нужен '+info.hint+'. Его, как и&nbsp;сам файл, приносите вы. Перетащите файл сюда или выберите — мы запомним его, и&nbsp;дальше файлы будут запускаться сразу.<br><input type="file" style="margin-top:10px">';
   const take=f=>{ if(!f) return; box.remove(); ok(f); };
   box.querySelector('input').onchange=e=>take(e.target.files[0]);
   box.addEventListener('dragover',e=>{e.preventDefault();e.stopPropagation();}); box.addEventListener('drop',e=>{e.preventDefault();e.stopPropagation();take(e.dataTransfer.files[0]);});
@@ -571,7 +577,7 @@ async function loadState() {
 $('aSave').onclick = async () => { const b = $('aSave'); b.disabled = true; lbl(b, 'Сохраняю…'); try { const st = EJS_emulator.gameManager.getState(); await LIB.patch(LIB_ID, { state: st.buffer.slice(st.byteOffset, st.byteOffset + st.byteLength), stateAt: Date.now() }); flash('Сохранено'); lbl(b, '✓ Сохранено'); } catch (e) { flash('Не получилось сохранить'); lbl(b, 'Ошибка'); dlog('getState: ' + e.message, 'err'); } setTimeout(() => { lbl(b, 'Сохранить'); b.disabled = false; }, 1500); };
 $('aLoad').onclick = loadState;
 $('aPause').onclick = () => { try { const e = EJS_emulator; paused ? e.play() : e.pause(); paused = !paused; lbl($('aPause'), paused ? 'Продолжить' : 'Пауза'); $('aPause').querySelector('i').innerHTML = ic(paused ? 'play' : 'pause', 18); } catch (er) { dlog('pause: ' + er.message, 'err'); } };
-$('play').onclick = async () => { if (LIB_ID && picked && picked.sys) await LIB.setSys(LIB_ID, SYSTEMS[picked.sys].name); play(); };
+$('play').onclick = async () => { if (LIB_ID && picked && picked.sys) await LIB.setSys(LIB_ID, libSys(picked.sys)); play(); };
 envReport();
 </script>
 </body>

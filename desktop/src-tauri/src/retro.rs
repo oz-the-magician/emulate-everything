@@ -116,7 +116,7 @@ pub struct Start {
 /// Starts the engine thread; returns once the game is loaded (or failed to load).
 pub fn start(s: Start) -> Result<(), String> {
     let sh = shared();
-    if sh.running.load(Ordering::SeqCst) { return Err("Прошлая игра зависла и всё ещё занимает движок. Закройте приложение (⌘Q) и откройте снова.".into()); }
+    if sh.running.load(Ordering::SeqCst) { return Err("Прошлый файл завис и всё ещё занимает движок. Закройте приложение (⌘Q) и откройте снова.".into()); }
     sh.stop.store(false, Ordering::SeqCst);
     sh.paused.store(false, Ordering::SeqCst);
     sh.buttons.store(0, Ordering::SeqCst);
@@ -152,7 +152,7 @@ pub fn stop() {
         std::thread::sleep(Duration::from_millis(10));
     }
     // the engine doesn't come back: we stop waiting, the app stays usable (another game needs a restart)
-    note("[сторож] движок не отпускает управление — выход без него; следующую игру можно запустить после перезапуска приложения");
+    note("[сторож] движок не отпускает управление — выход без него; следующий файл можно запустить после перезапуска приложения");
 }
 
 /// Loads a core once and keeps it for the whole life of the app. Unloading it right after a game
@@ -248,6 +248,10 @@ fn log_line(text: &str) {
 
 /// Notes from the game page (start, first picture, pause, errors on the page …).
 pub fn page_note(text: &str) { log_line(&format!("[экран] {text}")); }
+/// A line from the Wine side into the engine log
+/// Opens the engine log if nothing has opened it yet in this run (notes from the page come before any game)
+pub fn ensure_log(path: &std::path::Path) { if LOG_FD.load(Ordering::SeqCst) < 0 { log_open(path, "приложение"); } }
+pub fn wine_note(text: &str) { log_line(&format!("[wine] {text}")); }
 
 /// Local date and time for the launch header.
 fn now_text() -> String {

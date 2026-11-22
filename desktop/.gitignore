@@ -3,3 +3,4 @@ src-tauri/target/
 www/
 ejs/
 engines-native/
+engines-wine/
