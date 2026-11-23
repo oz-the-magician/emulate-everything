@@ -162,7 +162,9 @@ async function zipEntries(file) {
     let usize = cd.getUint32(p + 24, true); const nl = cd.getUint16(p + 28, true), el = cd.getUint16(p + 30, true), cl = cd.getUint16(p + 32, true);
     const name = new TextDecoder().decode(new Uint8Array(cd.buffer, cd.byteOffset + p + 46, nl));
     if (usize === 0xffffffff && el >= 12) usize = Number(cd.getBigUint64(p + 46 + nl + 4, true));
-    out.push({ name, size: usize, enc: !!(cd.getUint16(p + 8, true) & 1) }); p += 46 + nl + el + cl;
+    // off / method / csize: where the packed file starts — lets us peek at the start of an .exe (zipHead)
+    out.push({ name, size: usize, enc: !!(cd.getUint16(p + 8, true) & 1), off: cd.getUint32(p + 42, true), method: cd.getUint16(p + 10, true), csize: cd.getUint32(p + 20, true) });
+    p += 46 + nl + el + cl;
   }
   return out;
 }
@@ -257,6 +259,39 @@ const verdictFromList = list => {
   if (list.some(x => /\.(dll|msi|cab)$/i.test(x.name))) return { kind: 'windows', archive: true };
   return null;
 };
+// First bytes of one file inside a zip, without unpacking the rest (stored or deflate — the usual zip methods)
+async function zipHead(file, e, n = 4096) {
+  if (e.off == null || e.off === 0xffffffff || e.enc) return null;
+  const lh = new DataView(await file.slice(e.off, e.off + 30).arrayBuffer());
+  if (lh.byteLength < 30 || lh.getUint32(0, true) !== 0x04034b50) return null;
+  const start = e.off + 30 + lh.getUint16(26, true) + lh.getUint16(28, true);
+  const raw = file.slice(start, start + Math.min(e.csize || 0, 256 * 1024));
+  if (e.method === 0) return new Uint8Array(await raw.slice(0, n).arrayBuffer());
+  if (e.method !== 8 || typeof DecompressionStream === 'undefined') return null;
+  const rd = raw.stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+  const out = new Uint8Array(n); let got = 0;
+  try { while (got < n) { const { value, done } = await rd.read(); if (done) break; const k = Math.min(value.length, n - got); out.set(value.subarray(0, k), got); got += k; } } catch (err) {}
+  try { rd.cancel(); } catch (err) {}
+  return out.subarray(0, got);
+}
+// "MZ" + a PE / NE header = a Windows program; plain MZ = DOS. null when the header lies beyond what we read
+function headIsWindows(b) {
+  if (!b || b.length < 64 || b[0] !== 0x4D || b[1] !== 0x5A) return false;
+  const pe = b[0x3C] | b[0x3D] << 8 | b[0x3E] << 16 | b[0x3F] << 24;
+  if (pe < 0 || pe + 2 > b.length) return null;
+  const sig = String.fromCharCode(b[pe], b[pe + 1]);
+  return sig === 'PE' || sig === 'NE';
+}
+// A zip with programs but no .dll inside: Windows or DOS? Look at the main program itself — the biggest .exe that is
+// not an installer or helper (a DOS game's main file is DOS, a Windows game's is Windows). General rule, no game list.
+async function zipIsWindows(file, list) {
+  const exes = list.filter(x => /\.exe$/i.test(x.name) && !/(^|\/)__MACOSX\//.test(x.name))
+    .filter(x => !/(^|[\/\\])(setup|install|unins|uninst|dosbox)[^\/\\]*$/i.test(x.name))
+    .sort((a, b) => b.size - a.size);
+  const main = exes[0];
+  if (!main) return false;
+  try { return (await headIsWindows(await zipHead(file, main))) === true; } catch (e) { return false; }
+}
 // Looks at a file before it goes to the library. Returns null (ordinary game) or
 // { kind: 'heavy', sys, archive } — PSP / PS2, only in the app;
 // { kind: 'password' } — archive with a password; { kind: 'unsupported', msg } — format we can't open.
@@ -277,7 +312,10 @@ async function inspectFile(file) {
   if (ext === 'chd') { try { if (await chdIsDvd(file)) return { kind: 'heavy', sys: 'PS2 или PSP', archive: false }; } catch (e) {} return null; }
   if (ext === 'zip' || ext === 'rar') {
     let list = []; try { list = ext === 'zip' ? await zipEntries(file) : await rarEntries(file); } catch (e) {}
-    return verdictFromList(list);
+    const v = verdictFromList(list);
+    if (v || ext !== 'zip') return v;
+    // no .dll: a Windows game (e.g. one .exe + its data) or a DOS game? Decided by the main .exe itself
+    return await zipIsWindows(file, list) ? { kind: 'windows', archive: true } : null;
   }
   if (ext === '7z' || /\.(tar|tgz|gz|xz|txz|bz2|tbz2|zst)$/i.test(file.name)) {
     if (file.size > 150 * 1024 * 1024) return { kind: 'heavy', sys: 'Большой образ диска', archive: true };

@@ -391,7 +391,7 @@ async function playNative(g) {
 }
 // ---- Windows programs (desktop app, through Wine). Every item has its own Windows ("bottle").
 // g.win = { bottle, kind, cands, installed, exe, desktop, size }
-let winWait = null, winRunning = null;
+let winWait = null, winRunning = null, winMainWait = null, winClosedP = null;
 const inv = (...a) => window.__TAURI__.core.invoke(...a);
 // The main button carries the state: idle «Запустить» · busy «…» with a spinner · «Запущено» while the window is open.
 // Messages go to a toast, so nothing on the screen moves.
@@ -405,17 +405,57 @@ async function winSave(g, fields) {
   g.win = Object.assign({}, (cur && cur.win) || g.win || {}, fields);
   await LIB.patch(g.id, { win: g.win });
 }
-// Runs something in the item's bottle and waits until everything there has closed
-function winRun(g, target, note) {
+// Runs something in the item's bottle and waits until everything there has closed.
+// untilMainExit: resolve as soon as the started process itself ends (installers) — with { open } = a window is still up
+function winRun(g, target, note, untilMainExit) {
   const w = g.win || {};
   // «Всё в одном окне» (Wine's virtual desktop) doesn't work with the Mac driver — only on other systems
   const desk = w.desktop && !IS_MAC ? Math.min(1280, screen.availWidth - 80) + 'x' + Math.min(960, screen.availHeight - 120) : null;
   return new Promise(async (ok, no) => {
     winPhase = { id: g.id, text: note || 'Запускаю…' }; renderWinButtons();
-    try { await inv('win_run', { id: g.id, target, desktop: desk, title: g.title }); }
+    // launch parameters belong to the chosen program only, never to an installer
+    const args = target === w.exe && (w.args || '').trim() ? w.args.trim() : null;
+    // «Язык Windows»: chosen by hand, or found in the program itself (Авто); installers get it too — their texts are the same language
+    const lang = w.lang && w.lang !== 'auto' ? w.lang : (w.langAuto || null);
+    try { await inv('win_run', { id: g.id, target, desktop: desk, args, stretch: w.stretch !== false, lang, title: g.title }); }
     catch (e) { winPhase = null; renderWinButtons(); no(e); return; }
-    winRunning = g.id; winWait = ok; renderWinButtons();
+    winRunning = g.id;
+    winClosedP = new Promise(r => winWait = r);
+    if (untilMainExit) winMainWait = ok; else winClosedP.then(ok);
+    renderWinButtons();
   });
+}
+// Which of several programs is "the" program: named like the item, or like its own folder (…\Foo\Foo.exe).
+// General rule, no program names; null when it isn't clear — then the person chooses.
+function bestExe(g, main) {
+  const norm = s => (s || '').toLowerCase().replace(/\.(exe|msi|bat|cmd)$/, '').replace(/[^a-zа-яё0-9]/g, '');
+  const words = ((g.title || '') + ' ' + (g.gameFile || '').split('/').pop()).toLowerCase().split(/[^a-zа-яё0-9]+/)
+    .filter(w => w.length >= 3 && !/^(setup|install|installer|x64|x86|win|win32|win64|amd64|portable|full|final|eng|rus|gog|exe|zip|iso)$/.test(w));
+  const score = x => {
+    const n = norm(exeName(x.path)), dir = norm(exeDir(x.path).split('\\').pop());
+    if (n.length < 3) return 0;
+    return (words.some(w => n.includes(w) || w.includes(n)) ? 2 : 0) + (dir && (dir.includes(n) || n.includes(dir)) ? 1 : 0);
+  };
+  const sc = main.map(score), top = Math.max(0, ...sc);
+  return top > 0 && sc.filter(v => v === top).length === 1 ? main[sc.indexOf(top)] : null;
+}
+async function choose(g, list, title, text) {
+  const main = list.filter(x => !x.helper);
+  if (main.length === 1) return main[0];
+  const b = bestExe(g, main);
+  if (b) { toast(`Запускаю ${exeName(b.path)}. Другую программу можно выбрать на&nbsp;экране файла.`); return b; }
+  return pickExe(g, list, title, text);
+}
+const WIN_LANGS = [['auto', 'Авто'], ['west', 'Западный (английский и др.)'], ['ru', 'Русский'], ['ja', 'Японский'], ['zh', 'Китайский (упрощённый)'], ['tw', 'Китайский (традиционный)'], ['ko', 'Корейский']];
+// «Настройки запуска» — one folded block; its first line says what is in force now
+let winOptsOpen = false;
+const winLangName = v => v ? (WIN_LANGS.find(x => x[0] === v) || [0, v])[1].toLowerCase() : 'как на&nbsp;Маке';
+function winOptsSummary(w) {
+  const lang = !w.lang || w.lang === 'auto' ? 'авто' + (w.inspectFor === w.exe ? ' (' + winLangName(w.langAuto) + ')' : '') : winLangName(w.lang);
+  const parts = ['Язык: ' + lang];
+  if (w.ddraw && w.inspectFor === w.exe) parts.push('На&nbsp;весь экран: ' + (w.stretch !== false ? 'да' : 'нет'));
+  parts.push('Параметры: ' + ((w.args || '').trim() ? (w.args.trim().length > 24 ? w.args.trim().slice(0, 24).replace(/</g, '&lt;') + '…' : w.args.trim().replace(/</g, '&lt;')) : 'нет'));
+  return parts.join(' · ');
 }
 function exeName(path) { return path.split('\\').pop(); }
 function exeDir(path) { return path.split('\\').slice(0, -1).join('\\') || path; }
@@ -442,6 +482,7 @@ function askDlg(title, text, yes, no) {
 async function winUpdateSize(g) { try { await winSave(g, { size: await inv('win_size', { id: g.id }) }); } catch (e) {} }
 // The whole way from the file to the running program: prepare → (install) → choose the program → start
 async function winPlay(g) {
+  let openAfterInstall = false;
   try {
     let w = g.win || {};
     if (!w.bottle) {
@@ -458,8 +499,11 @@ async function winPlay(g) {
         const go = await askDlg(w.kind === 'disc' ? 'Это диск с&nbsp;установкой' : 'Это установщик',
           `Сначала установим: откроется окно установки (${exeName(inst.path)}). Пройдите его как на&nbsp;Windows, путь установки оставьте как есть. Когда установщик закроется, мы&nbsp;найдём установленную программу.`, 'Установить', 'Отмена');
         if (!go) { winBusy(g, null); return; }
-        await winRun(g, inst.path, 'Идёт установка…');
+        // done when the installer itself closes; it may have opened the installed program — then that stays open
+        const pl = await winRun(g, inst.path, 'Идёт установка…', true);
         await winSave(g, { installed: true });
+        openAfterInstall = !!(pl && pl.open);
+        if (!openAfterInstall) { winBusy(g, 'Завершаю установку…'); await winClosedP; }
         winBusy(g, 'Ищу программу…');
         list = await inv('win_exes', { id: g.id });
         if (w.kind === 'disc') list = list.concat(w.cands.filter(x => !x.installer && !x.autorun));
@@ -476,11 +520,13 @@ async function winPlay(g) {
         await winSave(g, { installed: false, exe: null }); return winPlay(g);
       }
       if (!list.length) { winBusy(g, null); winState('Не&nbsp;нашли программу для&nbsp;запуска. Если установка не&nbsp;закончилась, запустите её ещё раз.', true); return; }
-      const main = list.filter(x => !x.helper);
-      const pick = main.length === 1 ? main[0] : await pickExe(g, list, 'Что запускать?', 'Нашли несколько программ. Выберите главную&nbsp;— обычно это файл с&nbsp;названием программы. Выбор запомним, поменять можно здесь же.');
+      const pick = await choose(g, list, 'Что запускать?', 'Нашли несколько программ. Выберите главную&nbsp;— обычно это файл с&nbsp;названием программы. Выбор запомним, поменять можно здесь же.');
       if (!pick) { winBusy(g, null); return; }
       await winSave(g, { exe: pick.path });
-      renderWinLaunch(g); return winPlay(g);
+      renderWinLaunch(g);
+      // the installer already opened the program: don't start a second copy, just show it as running
+      if (openAfterInstall) { winPhase = winRunning === g.id ? { id: g.id, text: '', shown: true } : null; renderWinButtons(); return; }
+      return winPlay(g);
     }
     await LIB.patch(g.id, { played: Date.now(), launched: Date.now() });
     await winRun(g, g.win.exe, 'Запускаю…');
@@ -529,7 +575,19 @@ function renderWinLaunch(g) {
             : w.installed ? `<p class="muted" style="margin:0">Установка уже была, но&nbsp;программа ещё не&nbsp;выбрана&nbsp;— по&nbsp;кнопке «Запустить» поищем её ещё раз.</p>
               <p class="khint"><button class="altlink" id="wReinst">Запустить установку ещё раз</button></p>`
             : `<p class="muted" style="margin:0">Определим при первом запуске: подготовим Windows, при&nbsp;необходимости установим и&nbsp;найдём программу.</p>`}</div>
+          ${w.exe || !IS_MAC ? `<details class="wopts" id="wOpts" ${winOptsOpen ? 'open' : ''}>
+            <summary><span class="label" style="margin:0">Настройки запуска</span><span class="muted" id="wOptsSum">${winOptsSummary(w)}</span>${ic('chevron-down', 18)}</summary>
+            <div class="wopts-body">
+          ${w.exe ? `<div><p class="label">Язык Windows</p>
+            <select id="wLang">${WIN_LANGS.map(([v, t]) => `<option value="${v}" ${(w.lang || 'auto') === v ? 'selected' : ''}>${v === 'auto' ? 'Авто' + (w.inspectFor === w.exe ? '&nbsp;— ' + winLangName(w.langAuto) : '') : t}</option>`).join('')}</select>
+            <p class="khint">Для старых программ, сделанных для Windows другой страны: если вместо букв видны «кракозябры», выберите язык программы.</p></div>` : ''}
+          ${w.exe && w.ddraw && w.inspectFor === w.exe ? `<div><label class="chk"><input type="checkbox" id="wStretch" ${w.stretch !== false ? 'checked' : ''}> Растягивать на&nbsp;весь экран&nbsp;— старая игра рисует маленькую картинку (640×480 и&nbsp;т.&nbsp;п.), растянем её с&nbsp;сохранением пропорций</label></div>` : ''}
+          ${w.exe ? `<div><p class="label">Параметры запуска</p>
+            <label class="search"><input id="wArgs" placeholder="Обычно не&nbsp;нужны. Например: -windowed" value="${(w.args || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}" spellcheck="false" autocomplete="off"></label>
+            <p class="khint">Особые настройки, которые программа получает при&nbsp;запуске&nbsp;— как в&nbsp;свойствах ярлыка Windows. Через пробел; текст с&nbsp;пробелами&nbsp;— в&nbsp;"кавычках".</p></div>` : ''}
           ${IS_MAC ? '' : `<div><label class="chk"><input type="checkbox" id="wDesk" ${w.desktop ? 'checked' : ''}> Всё в&nbsp;одном окне&nbsp;— для старых игр и&nbsp;программ, которые меняют разрешение экрана</label></div>`}
+            </div>
+          </details>` : ''}
           <div class="gpnote">${ic('hard-drive', 22)}<span>Своя Windows: ${w.bottle ? fmtSize(w.size || 0) : 'ещё не&nbsp;создана'}, уйдёт в&nbsp;Корзину вместе с&nbsp;файлом.${w.bottle ? ` <button class="altlink" id="wShow">Открыть её папку</button>` : ''}</span></div>
         </div>`,
     acts: `<button class="btn pri big" id="wPlay" data-id="${g.id.replace(/"/g, '&quot;')}">${ic('play', 20)}Запустить</button>
@@ -539,6 +597,20 @@ function renderWinLaunch(g) {
   renderWinButtons();
   $('wPlay').onclick = () => winPlay(g);
   $('wKill').onclick = async () => { if (winPhase) { winPhase.text = 'Закрываю…'; winPhase.shown = false; renderWinButtons(); } try { await inv('win_kill', { id: g.id }); } catch (e) { toast('' + e); } };
+  const sum = () => { if ($('wOptsSum')) $('wOptsSum').innerHTML = winOptsSummary(g.win || {}); };
+  if ($('wOpts')) $('wOpts').ontoggle = e => { winOptsOpen = e.target.open; };
+  if ($('wStretch')) $('wStretch').onchange = async e => { await winSave(g, { stretch: e.target.checked }); sum(); };
+  if ($('wLang')) $('wLang').onchange = async e => { await winSave(g, { lang: e.target.value }); sum(); };
+  // what the chosen program is (old DirectDraw game? made for which country's Windows?) — checked once per program
+  if (w.exe && w.inspectFor !== w.exe) inv('win_inspect', { id: g.id, target: w.exe }).then(async r => {
+    const exe = w.exe; await winSave(g, { ddraw: !!r.ddraw, langAuto: r.lang || null, inspectFor: exe });
+    if ($('wPlay') && $('wPlay').dataset.id === g.id && !winPhase) renderWinLaunch(g);   // still on this file's screen
+  }).catch(() => {});
+  if ($('wArgs')) {
+    // kept on the item at once (so «Запустить» right after typing uses it), stored when the field is left
+    $('wArgs').oninput = e => { g.win = Object.assign({}, g.win || {}, { args: e.target.value }); };
+    $('wArgs').onchange = async e => { await winSave(g, { args: e.target.value.trim() }); sum(); };
+  }
   if ($('wDesk')) $('wDesk').onchange = async e => { await winSave(g, { desktop: e.target.checked }); };
   if ($('wShow')) $('wShow').onclick = () => inv('reveal', { rel: w.bottle });
   if ($('wOther')) $('wOther').onclick = async () => {
@@ -550,7 +622,7 @@ function renderWinLaunch(g) {
   if ($('wUnpack')) $('wUnpack').onclick = async () => {
     const inst = (w.cands || []).find(x => x.installer); const list = await winUnpack(g, inst, false);
     if (!list.length) return;
-    const pick = list.filter(x => !x.helper).length === 1 ? list.filter(x => !x.helper)[0] : await pickExe(g, list, 'Что запускать?', 'Установщик распакован. Выберите главную программу.');
+    const pick = await choose(g, list, 'Что запускать?', 'Установщик распакован. Выберите главную программу.');
     if (pick) { await winSave(g, { exe: pick.path }); renderWinLaunch(Object.assign(g, { win: g.win })); }
   };
   if ($('wReinst')) $('wReinst').onclick = async () => { await winSave(g, { installed: false, exe: null }); winPlay(g); };
@@ -558,11 +630,24 @@ function renderWinLaunch(g) {
 if (LIB.isApp) window.__TAURI__.event.listen('win-shown', e => {
   const id = e.payload && e.payload.id;
   // the installer keeps its «Идёт установка…»; a program becomes «Запущено»
-  if (winPhase && winPhase.id === id && !/Идёт установка/.test(winPhase.text)) { winPhase.shown = true; renderWinButtons(); }
+  if (winPhase && winPhase.id === id && !/установк/.test(winPhase.text)) { winPhase.shown = true; renderWinButtons(); }
+});
+// all windows of the program are gone, something may still run in the background for a few seconds
+if (LIB.isApp) window.__TAURI__.event.listen('win-hidden', e => {
+  const id = e.payload && e.payload.id;
+  if (winRunning === id && !(winPhase && /установк/.test(winPhase.text))) { winPhase = { id, text: 'Закрываю…' }; renderWinButtons(); }
+});
+// the started process itself has ended (an installer finishing); the rest of its Windows may still run
+if (LIB.isApp) window.__TAURI__.event.listen('win-main-exited', e => {
+  const pl = e.payload || {};
+  if (winMainWait) { const f = winMainWait; winMainWait = null; f(pl); return; }
+  // a program closed by its own window button, but something of it still runs in the background: say we're closing
+  if (!pl.open && winPhase && winPhase.id === pl.id) { winPhase = { id: pl.id, text: 'Закрываю…' }; renderWinButtons(); }
 });
 if (LIB.isApp) window.__TAURI__.event.listen('win-closed', async e => {
   const pl = e.payload || {}, id = pl.id, done = winWait; winWait = null; winRunning = null;
-  const wasRun = winPhase && winPhase.id === id && !/Идёт установка/.test(winPhase.text);
+  if (winMainWait) { const f = winMainWait; winMainWait = null; f(pl); }
+  const wasRun = winPhase && winPhase.id === id && !/установк/.test(winPhase.text);
   winPhase = null;
   // closed without ever showing a window: say so plainly, with what the program printed last
   if (wasRun && !pl.shown) winState(`Программа закрылась, не&nbsp;открыв окно${pl.code ? ' (код ' + pl.code + ')' : ''}.${pl.err ? '<br><span style="opacity:.75;font-size:13px">' + pl.err.replace(/[<&]/g, c => c === '<' ? '&lt;' : '&amp;') + '</span>' : ''}<br>Подробности&nbsp;— в&nbsp;журнале engine-log.txt.`, true);
@@ -572,6 +657,24 @@ if (LIB.isApp) window.__TAURI__.event.listen('win-closed', async e => {
   renderWinButtons();
   refresh();
 });
+// Rows that scroll sideways («Недавние» and the like): the ordinary mouse wheel scrolls them too.
+// Wheel down = further (to the right), up = back. A sideways wheel or a trackpad swipe works as before.
+// At the row's end the wheel goes back to scrolling the page. A nearer box that scrolls up/down keeps the wheel.
+document.addEventListener('wheel', e => {
+  if (e.ctrlKey || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
+  let el = e.target instanceof Element ? e.target : null;
+  for (; el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
+    const cs = getComputedStyle(el);
+    if (/(auto|scroll)/.test(cs.overflowY) && el.scrollHeight > el.clientHeight + 1) return;
+    if (/(auto|scroll)/.test(cs.overflowX) && el.scrollWidth > el.clientWidth + 1) break;
+  }
+  if (!el || el === document.body || el === document.documentElement) return;
+  const d = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * el.clientWidth : e.deltaY;
+  const max = el.scrollWidth - el.clientWidth;
+  if ((d < 0 && el.scrollLeft <= 0) || (d > 0 && el.scrollLeft >= max - 1)) return;
+  e.preventDefault();
+  el.scrollLeft += d;
+}, { passive: false });
 function toast(t, ms = 5000) { let d = $('toast'); if (!d) { d = document.createElement('div'); d.id = 'toast'; document.body.append(d); }
   d.innerHTML = t; d.classList.add('on'); clearTimeout(d.tm); d.tm = setTimeout(() => d.classList.remove('on'), ms); }
 function confirmDlg(title, text, ok, fn) {

@@ -69,8 +69,18 @@ pub fn is_inno(path: &Path) -> bool {
 fn skip_exe(name: &str) -> bool {
     let n = name.to_lowercase();
     ["unins", "uninst", "setup", "install", "vcredist", "vc_redist", "dxsetup", "dxwebsetup", "dotnet", "directx",
-     "crashreport", "crashhandler", "updater", "update.exe", "launcherpatcher", "physx", "oalinst", "regsvr", "gfwlivesetup"]
+     "crashreport", "crashhandler", "crashpad", "bugreport", "updater", "update.exe", "autoupdate", "launcherpatcher", "physx",
+     "oalinst", "regsvr", "gfwlivesetup", "redist", "elevate", "repair"]
         .iter().any(|w| n.starts_with(w) || n.contains(w))
+        // short updater names by the common free updater kits (e.g. GUP — Generic Updater, WinSparkle helpers)
+        || ["gup.exe", "wyupdate.exe", "autoupdater.exe"].contains(&n.as_str())
+}
+
+/// A folder that only holds helpers (updaters, redistributables, crash reporters, uninstallers): nothing inside is "the program"
+fn helper_dir(rel_dir: &str) -> bool {
+    rel_dir.to_lowercase().split('/').any(|d| ["updater", "update", "updates", "autoupdate", "redist", "redists", "_commonredist",
+        "commonredist", "redistributable", "redistributables", "vcredist", "directx", "dotnet", "crashreporter", "crashpad",
+        "uninstall", "uninstaller", "installer", "__installer"].contains(&d))
 }
 
 /// Windows path (C:\…, D:\…, S:\…) → real file on the Mac
@@ -104,8 +114,9 @@ fn find_exes(dir: &Path, drive: char, base: &Path, skip_dirs: &[&str], out: &mut
             if skip_dirs.iter().any(|s| rel == *s || rel.starts_with(&format!("{s}/"))) { continue; }
             find_exes(&p, drive, base, skip_dirs, out, depth + 1);
         } else if ["exe", "msi", "bat", "cmd"].contains(&ext_of(&p).as_str()) {
+            let rel_dir = p.parent().and_then(|d| d.strip_prefix(base).ok()).map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
             out.push(serde_json::json!({ "path": to_win(drive, base, &p), "name": name, "size": m.len(),
-                "installer": looks_installer(&p), "inno": is_inno(&p), "helper": skip_exe(&name) }));
+                "installer": looks_installer(&p), "inno": is_inno(&p), "helper": skip_exe(&name) || helper_dir(&rel_dir) }));
         }
     }
 }
@@ -146,7 +157,27 @@ fn first_run(p: &Paths, bottle: &Path) -> Result<(), String> {
     let st = cmd(p, bottle, "wine").args(["wineboot", "-i"]).status().map_err(|e| format!("Wine не запустился: {e}"))?;
     let _ = cmd(p, bottle, "wineserver").arg("-w").status();
     if !st.success() || !bottle.join("system.reg").exists() { return Err("Wine не смог подготовить Windows для этого файла (подробности в журнале)".into()); }
+    isolate_home(bottle);
     Ok(())
+}
+
+/// Wine links the Windows user's Desktop, Documents, Downloads, Music, Pictures and Videos to the real Mac folders.
+/// Then an installer putting a shortcut on "the desktop" writes to the Mac Desktop (and macOS asks for access).
+/// Every item keeps its own Windows, so these become ordinary folders inside the bottle: shortcuts and saves stay
+/// there and go to the Trash together with the item. Run before every start: Wine may restore the links on update.
+pub fn isolate_home(bottle: &Path) {
+    let Ok(users) = std::fs::read_dir(bottle.join("drive_c").join("users")) else { return };
+    for u in users.flatten() {
+        let Ok(rd) = std::fs::read_dir(u.path()) else { continue };
+        for e in rd.flatten() {
+            let at = e.path();
+            let Ok(m) = std::fs::symlink_metadata(&at) else { continue };
+            if !m.file_type().is_symlink() { continue; }
+            let inside = std::fs::read_link(&at).map(|t| { let t = if t.is_absolute() { t } else { u.path().join(t) }; t.starts_with(bottle) }).unwrap_or(false);
+            if inside { continue; }
+            if std::fs::remove_file(&at).is_ok() { let _ = std::fs::create_dir_all(&at); }
+        }
+    }
 }
 
 fn safe_ascii(s: &str) -> String {
@@ -228,14 +259,25 @@ fn autorun_target(disc: &Path) -> Option<String> {
 /// Starts a program in the item's bottle. `desktop` = "1280x960" keeps everything in one window of that size
 /// (old games that switch the screen resolution). Returns the started process; the caller waits for it.
 /// DirectX is Wine's own (OpenGL underneath); DXMT copies left in older bottles are ignored.
-pub fn run(p: &Paths, id: &str, target: &str, desktop: Option<&str>) -> Result<std::process::Child, String> {
+/// `args` — launch parameters typed by the person (as in a Windows shortcut), passed to the program after its path.
+/// `stretch` — old DirectDraw games are drawn through cnc-ddraw, stretched to the whole screen (see stretch_setup).
+/// `lang` — which country's Windows the program sees (ru, ja, zh, ko, west); None = as the Mac is set up.
+pub fn run(p: &Paths, id: &str, target: &str, desktop: Option<&str>, args: Option<&str>, stretch: bool, lang: Option<&str>) -> Result<std::process::Child, String> {
     let bottle = p.lib_root.join(bottle_rel(id));
     if !bottle.join("system.reg").exists() { return Err("Windows для этого файла ещё не подготовлен".into()); }
+    isolate_home(&bottle);
     let file = to_unix(&bottle, target).ok_or("непонятный путь к программе")?;
     if !file.exists() { return Err(format!("файл не найден: {target}")); }
     let dir = file.parent().map(|d| d.to_path_buf()).unwrap_or(bottle.clone());
     let mut c = cmd(p, &bottle, "wine");
-    c.env("WINEDLLOVERRIDES", "d3d11,dxgi,d3d10core=b");
+    let ours = stretch_setup(p, &bottle, &file, stretch);
+    // Old programs keep their texts in their country's code page (Japanese Shift-JIS, Russian 1251 …).
+    // Wine takes the code page from the locale: the program then reads its own texts correctly.
+    if let Some(loc) = lang.and_then(locale_of) {
+        c.env("LANG", loc).env("LC_ALL", loc);
+        crate::retro::wine_note(&format!("язык Windows: {loc}"));
+    }
+    c.env("WINEDLLOVERRIDES", if ours { "d3d11,dxgi,d3d10core=b;ddraw=n,b" } else { "d3d11,dxgi,d3d10core=b" });
     if let Some(d) = desktop { c.arg("explorer").arg(format!("/desktop=EE,{d}")); }
     match ext_of(&file).as_str() {
         "msi" => { c.args(["msiexec", "/i"]); }
@@ -243,8 +285,157 @@ pub fn run(p: &Paths, id: &str, target: &str, desktop: Option<&str>) -> Result<s
         "bat" | "cmd" => { c.args(["cmd", "/c"]); }
         _ => {}
     }
-    c.arg(target).current_dir(&dir);
+    c.arg(target).args(split_args(args.unwrap_or(""))).current_dir(&dir);
     c.spawn().map_err(|e| format!("Wine не запустился: {e}"))
+}
+
+/// The program draws through DirectDraw (most 2D Windows games of 1995–2005): it names ddraw.dll inside —
+/// in its import table or for loading it later. A general sign, no list of games.
+pub fn uses_ddraw(file: &Path) -> bool {
+    use std::io::Read;
+    let mut buf = Vec::new();
+    if let Ok(f) = std::fs::File::open(file) { let _ = f.take(64 << 20).read_to_end(&mut buf); }
+    let pat = b"ddraw.dll";
+    buf.windows(pat.len()).any(|w| w.eq_ignore_ascii_case(pat))
+}
+
+/// Old games ask for 640×480 and similar modes; Macs with Apple chips no longer have them, so the picture stays
+/// small in a corner. cnc-ddraw (MIT, github.com/FunkyFr3sh/cnc-ddraw) replaces DirectDraw: the game keeps its own
+/// resolution, the picture is stretched to the whole screen keeping proportions, and the Mac's screen never switches.
+/// Put next to the game's .exe (Windows loads a ddraw.dll from there first) — only inside the item's own Windows,
+/// never into the person's folders, and never over a ddraw.dll the game brought itself.
+/// Switched off: our copy is taken away again. Returns whether our ddraw.dll is in place for this start.
+fn stretch_setup(p: &Paths, bottle: &Path, file: &Path, on: bool) -> bool {
+    let src = p.tools.join("cnc-ddraw");
+    let Some(dir) = file.parent() else { return false };
+    if !dir.starts_with(bottle) { return false; }
+    let dll = dir.join("ddraw.dll");
+    let mark = dir.join("ddraw.ee-stretch");          // our sign: this ddraw.dll was put here by the app
+    let ours_here = mark.exists();
+    if !on || !uses_ddraw(file) || !src.join("ddraw.dll").exists() {
+        if ours_here {
+            let _ = std::fs::remove_file(&dll);
+            let _ = std::fs::remove_file(&mark);
+            crate::retro::wine_note("растягивание выключено: убрал cnc-ddraw, DirectDraw свой у Wine");
+        }
+        return false;
+    }
+    if dll.exists() && !ours_here {
+        crate::retro::wine_note("у программы свой ddraw.dll — растягивание не трогаю");
+        return false;
+    }
+    let mut ok = std::fs::copy(src.join("ddraw.dll"), &dll).is_ok();
+    // settings: the game's own file stays if it is there; otherwise ours (only the main section is changed)
+    let ini = dir.join("ddraw.ini");
+    if ok && !ini.exists() {
+        let t = std::fs::read_to_string(src.join("ddraw.ini")).unwrap_or_default();
+        ok = std::fs::write(&ini, stretch_ini(&t)).is_ok();
+    }
+    if ok && src.join("Shaders").is_dir() && !dir.join("Shaders").exists() {
+        let _ = Command::new("cp").arg("-R").arg(src.join("Shaders")).arg(dir).status();
+    }
+    if ok { let _ = std::fs::write(&mark, "ddraw.dll and ddraw.ini here were put by Emulate Everything (cnc-ddraw)\n"); }
+    crate::retro::wine_note(if ok { "старая игра (DirectDraw): растягиваю на весь экран через cnc-ddraw" } else { "cnc-ddraw не удалось положить рядом с программой" });
+    ok
+}
+
+/// cnc-ddraw settings for the Mac: a borderless window over the whole screen (no display mode switch), proportions kept.
+/// Only the main [ddraw] section changes; the per-game sections of the original file stay as they are.
+fn stretch_ini(t: &str) -> String {
+    let set = [("windowed", "true"), ("fullscreen", "true"), ("maintas", "true"), ("boxing", "false")];
+    let mut main = true;
+    t.lines().map(|l| {
+        let s = l.trim();
+        if s.starts_with('[') { main = s.eq_ignore_ascii_case("[ddraw]"); }
+        if main {
+            if let Some((k, _)) = s.split_once('=') {
+                if let Some((_, v)) = set.iter().find(|(n, _)| k.trim().eq_ignore_ascii_case(n)) { return format!("{}={}", k.trim(), v); }
+            }
+        }
+        l.to_string()
+    }).collect::<Vec<_>>().join("\r\n") + "\r\n"
+}
+
+fn locale_of(lang: &str) -> Option<&'static str> {
+    Some(match lang { "ru" => "ru_RU.UTF-8", "ja" => "ja_JP.UTF-8", "zh" => "zh_CN.UTF-8", "tw" => "zh_TW.UTF-8",
+        "ko" => "ko_KR.UTF-8", "west" => "en_US.UTF-8", _ => return None })
+}
+
+/// Which country's Windows a program was made for — general signs only, no list of programs:
+/// 1) the language marks on its resources (dialogs, menus, texts, version info): most programs carry them;
+/// 2) no marks: Japanese text in the file itself (runs of Shift-JIS kana — they don't occur by chance).
+/// None = can't tell (then Wine stays as it is; the person can choose on the file's screen).
+pub fn guess_lang(file: &Path) -> Option<&'static str> {
+    use std::io::Read;
+    let mut b = Vec::new();
+    if let Ok(f) = std::fs::File::open(file) { let _ = f.take(64 << 20).read_to_end(&mut b); }
+    if let Some(l) = resource_lang(&b) { return Some(l); }
+    if sjis_text(&b) { return Some("ja"); }
+    None
+}
+
+fn resource_lang(b: &[u8]) -> Option<&'static str> {
+    let u16_at = |o: usize| b.get(o..o + 2).map(|x| u16::from_le_bytes([x[0], x[1]]) as usize);
+    let u32_at = |o: usize| b.get(o..o + 4).map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]]) as usize);
+    if b.get(0..2)? != b"MZ" { return None; }
+    let pe = u32_at(0x3C)?;
+    if b.get(pe..pe + 4)? != b"PE\0\0" { return None; }
+    let nsec = u16_at(pe + 6)?; let opt = pe + 24; let optsz = u16_at(pe + 20)?;
+    let dd = opt + match u16_at(opt)? { 0x20b => 112, _ => 96 };   // data directories (PE32+ / PE32)
+    let rsrc_rva = u32_at(dd + 2 * 8)?;
+    if rsrc_rva == 0 { return None; }
+    let secs = opt + optsz;
+    let off = (0..nsec).find_map(|i| {
+        let s = secs + i * 40;
+        let (va, vs, raw) = (u32_at(s + 12)?, u32_at(s + 8)?.max(u32_at(s + 16)?), u32_at(s + 20)?);
+        (rsrc_rva >= va && rsrc_rva < va + vs).then(|| raw + (rsrc_rva - va))
+    })?;
+    // resource tree: type → name → language; count the languages of every entry
+    let entries = |dir: usize| -> Vec<(usize, usize)> {
+        let n = u16_at(dir + 12).unwrap_or(0) + u16_at(dir + 14).unwrap_or(0);
+        (0..n.min(4096)).filter_map(|i| Some((u32_at(dir + 16 + i * 8)?, u32_at(dir + 20 + i * 8)?))).collect()
+    };
+    let mut count = std::collections::HashMap::new();
+    for (_, t) in entries(off) {
+        if t & 0x8000_0000 == 0 { continue; }
+        for (_, n) in entries(off + (t & 0x7fff_ffff)) {
+            if n & 0x8000_0000 == 0 { continue; }
+            for (lang, _) in entries(off + (n & 0x7fff_ffff)) { *count.entry(lang & 0xffff).or_insert(0u32) += 1; }
+        }
+    }
+    let lang_of = |id: usize| -> Option<&'static str> {
+        Some(match id & 0x3ff { 0x11 => "ja", 0x12 => "ko", 0x19 | 0x22 | 0x23 | 0x02 | 0x1a2 => "ru",
+            0x04 => if id == 0x404 || id == 0xc04 || id == 0x1404 { "tw" } else { "zh" }, _ => return None })
+    };
+    // a language that needs its own code page wins over neutral / English marks
+    count.into_iter().filter_map(|(id, n)| lang_of(id).map(|l| (l, n))).max_by_key(|x| x.1).map(|x| x.0)
+}
+
+fn sjis_text(b: &[u8]) -> bool {
+    // a run of ≥3 hiragana/katakana characters in Shift-JIS; ten such runs mean Japanese text
+    let kana = |a: u8, c: u8| (a == 0x82 && (0x9F..=0xF1).contains(&c)) || (a == 0x83 && (0x40..=0x96).contains(&c));
+    let (mut runs, mut i) = (0, 0);
+    while i + 6 <= b.len() {
+        if kana(b[i], b[i + 1]) && kana(b[i + 2], b[i + 3]) && kana(b[i + 4], b[i + 5]) {
+            runs += 1; if runs >= 10 { return true; }
+            i += 6; while i + 2 <= b.len() && kana(b[i], b[i + 1]) { i += 2; }
+        } else { i += 1; }
+    }
+    false
+}
+
+/// Splits a parameters line into words like Windows does: spaces separate, "double quotes" keep spaces inside.
+pub fn split_args(line: &str) -> Vec<String> {
+    let (mut out, mut cur, mut quoted, mut any) = (Vec::new(), String::new(), false, false);
+    for ch in line.chars() {
+        match ch {
+            '"' => { quoted = !quoted; any = true; }
+            c if c.is_whitespace() && !quoted => { if any { out.push(std::mem::take(&mut cur)); any = false; } }
+            c => { cur.push(c); any = true; }
+        }
+    }
+    if any { out.push(cur); }
+    out
 }
 
 /// After the program closed: wait until everything it started in the bottle has ended too (installers spawn helpers)

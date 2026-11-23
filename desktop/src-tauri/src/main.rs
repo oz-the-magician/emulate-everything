@@ -466,6 +466,16 @@ async fn win_prepare(app: tauri::AppHandle, id: String, rel: String) -> Result<s
     r
 }
 
+// What the chosen program is: an old DirectDraw game (can be stretched to the whole screen)? made for which country's Windows?
+#[tauri::command]
+async fn win_inspect(id: String, target: String) -> Result<serde_json::Value, String> {
+    let b = root()?.join(wine::bottle_rel(&id));
+    tauri::async_runtime::spawn_blocking(move || match wine::to_unix(&b, &target) {
+        Some(f) => serde_json::json!({ "ddraw": wine::uses_ddraw(&f), "lang": wine::guess_lang(&f) }),
+        None => serde_json::json!({ "ddraw": false, "lang": null }),
+    }).await.map_err(|e| e.to_string())
+}
+
 // Programs found in C: after an installer has run
 #[tauri::command]
 async fn win_exes(id: String) -> Result<serde_json::Value, String> {
@@ -488,35 +498,60 @@ async fn win_size(id: String) -> Result<u64, String> {
 
 // Starts a program in its bottle, in its own window; the page hears "win-closed" when everything in the bottle has ended
 #[tauri::command]
-fn win_run(app: tauri::AppHandle, id: String, target: String, desktop: Option<String>, title: String) -> Result<(), String> {
+fn win_run(app: tauri::AppHandle, id: String, target: String, desktop: Option<String>, args: Option<String>, stretch: Option<bool>, lang: Option<String>, title: String) -> Result<(), String> {
     use std::sync::atomic::Ordering::SeqCst;
     if WIN_BUSY.swap(true, SeqCst) { return Err("уже открыта другая программа Windows — сначала закройте её".into()); }
     let p = match wine_paths(&app) { Ok(p) => p, Err(e) => { WIN_BUSY.store(false, SeqCst); return Err(e); } };
-    retro::log_open(&root()?.join("engine-log.txt"), &format!("Wine · {title} · {target}{}", desktop.as_deref().map(|d| format!(" · окно {d}")).unwrap_or_default()));
-    let mut child = match wine::run(&p, &id, &target, desktop.as_deref()) {
+    retro::log_open(&root()?.join("engine-log.txt"), &format!("Wine · {title} · {target}{}{}", args.as_deref().filter(|a| !a.trim().is_empty()).map(|a| format!(" · параметры: {a}")).unwrap_or_default(), desktop.as_deref().map(|d| format!(" · окно {d}")).unwrap_or_default()));
+    let mut child = match wine::run(&p, &id, &target, desktop.as_deref(), args.as_deref(), stretch.unwrap_or(true), lang.as_deref()) {
         Ok(c) => c,
         Err(e) => { WIN_BUSY.store(false, SeqCst); retro::wine_note(&format!("не запустилось: {e}")); return Err(e); }
     };
-    // watch for the program's window: the page shows «Запускаю…» until it appears
+    // One watcher for the whole run:
+    // · tells the page when program windows appear («Запущено»);
+    // · when the started process has ended (an installer, a launcher, a program closed by its red button) and no
+    //   window of ours is left for CLEANUP_S seconds, ends whatever is still running in the background of this Windows
+    //   (updaters, tray helpers, services) — otherwise the run would never end and the button would spin forever.
+    const CLEANUP_S: u64 = 15;
     let shown = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let main_done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     {
-        let (app, id, p, shown) = (app.clone(), id.clone(), p.clone(), shown.clone());
+        let (app, id, p, shown, main_done) = (app.clone(), id.clone(), p.clone(), shown.clone(), main_done.clone());
         std::thread::spawn(move || {
             let t0 = std::time::Instant::now();
-            while WIN_BUSY.load(SeqCst) && t0.elapsed().as_secs() < 180 {
-                if wine::window_shown(&p) {
-                    shown.store(true, SeqCst);
-                    retro::wine_note(&format!("окно программы появилось через {:.1} с", t0.elapsed().as_secs_f64()));
+            let mut prev = false;
+            let mut quiet_since: Option<std::time::Instant> = None;
+            while WIN_BUSY.load(SeqCst) {
+                let now = wine::window_shown(&p);
+                if now && !prev {
+                    if !shown.swap(true, SeqCst) { retro::wine_note(&format!("окно программы появилось через {:.1} с", t0.elapsed().as_secs_f64())); }
                     let _ = app.emit("win-shown", serde_json::json!({ "id": id }));
-                    return;
                 }
-                std::thread::sleep(std::time::Duration::from_millis(400));
+                // the windows are gone after the started process has ended: the page shows «Закрываю…»
+                // (if a new window appears — a launcher handing over to the game — it becomes «Запущено» again)
+                if prev && !now && main_done.load(SeqCst) { let _ = app.emit("win-hidden", serde_json::json!({ "id": id })); }
+                prev = now;
+                if now || !main_done.load(SeqCst) { quiet_since = None; }
+                else {
+                    let q = *quiet_since.get_or_insert_with(std::time::Instant::now);
+                    if q.elapsed().as_secs() >= CLEANUP_S {
+                        retro::wine_note(&format!("окон нет {CLEANUP_S} с, а в фоне что-то осталось — завершаю фоновые процессы"));
+                        wine::kill(&p, &id);
+                        return;
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_millis(500));
             }
         });
     }
     std::thread::spawn(move || {
         let code = child.wait().ok().and_then(|s| s.code());
+        main_done.store(true, SeqCst);
         retro::wine_note(&format!("программа закрылась (код {:?}), жду остальные процессы", code));
+        // an installer often opens the installed program at the end: tell the page whether a window is still open
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        let open_now = wine::window_shown(&p);
+        let _ = app.emit("win-main-exited", serde_json::json!({ "id": id, "code": code, "open": open_now }));
         wine::wait_all(&p, &id);
         retro::wine_note("Wine остановлен");
         WIN_BUSY.store(false, SeqCst);
@@ -558,7 +593,7 @@ fn main() {
         }).build())
         .invoke_handler(tauri::generate_handler![lib_root, read_text, write_text, write_bytes, trash, reveal, take_opened, read_external, launch_native, extract_game,
             core_start, core_frame, core_input, core_pause, core_stop, core_status, core_log,
-            win_prepare, win_exes, win_size, win_run, win_kill, win_unpack])
+            win_prepare, win_exes, win_size, win_run, win_kill, win_unpack, win_inspect])
         .build(tauri::generate_context!())
         .expect("error while running Emulate Everything");
     #[allow(unused_variables)]

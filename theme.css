@@ -125,3 +125,13 @@ dialog h2{font-weight:400}
 .btn .spin{animation:ee-spin .9s linear infinite}
 @keyframes ee-spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.btn .spin{animation-duration:2.4s}}
+
+/* «Настройки запуска» on the Windows screen: one folded line with a summary, opens to the settings */
+.wopts{border:1px solid rgba(255,255,255,.10);border-radius:14px;background:rgba(255,255,255,.03)}
+.wopts summary{list-style:none;display:flex;align-items:center;gap:12px;padding:12px 16px;cursor:pointer;user-select:none}
+.wopts summary::-webkit-details-marker{display:none}
+.wopts summary .muted{flex:1;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wopts summary svg{flex:none;color:var(--g3);transition:transform .2s ease}
+.wopts[open] summary svg{transform:rotate(180deg)}
+.wopts summary:hover{background:rgba(255,255,255,.03);border-radius:14px}
+.wopts-body{display:flex;flex-direction:column;gap:16px;padding:4px 16px 16px}
