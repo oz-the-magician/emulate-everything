@@ -258,7 +258,8 @@ fn autorun_target(disc: &Path) -> Option<String> {
 
 /// Starts a program in the item's bottle. `desktop` = "1280x960" keeps everything in one window of that size
 /// (old games that switch the screen resolution). Returns the started process; the caller waits for it.
-/// DirectX is Wine's own (OpenGL underneath); DXMT copies left in older bottles are ignored.
+/// DirectX 10/11: DXMT (Metal) when the build put it into Wine (runtime/.dxmt-active, see pack-wine.sh),
+/// otherwise Wine's own. Older DirectX is always Wine's own. DXMT copies left in older bottles are ignored.
 /// `args` — launch parameters typed by the person (as in a Windows shortcut), passed to the program after its path.
 /// `stretch` — old DirectDraw games are drawn through cnc-ddraw, stretched to the whole screen (see stretch_setup).
 /// `lang` — which country's Windows the program sees (ru, ja, zh, ko, west); None = as the Mac is set up.
@@ -277,6 +278,7 @@ pub fn run(p: &Paths, id: &str, target: &str, desktop: Option<&str>, args: Optio
         c.env("LANG", loc).env("LC_ALL", loc);
         crate::retro::wine_note(&format!("язык Windows: {loc}"));
     }
+    crate::retro::wine_note(if p.wine.join(".dxmt-active").exists() { "DirectX 10/11: DXMT (Metal)" } else { "DirectX 10/11: свой у Wine" });
     c.env("WINEDLLOVERRIDES", if ours { "d3d11,dxgi,d3d10core=b;ddraw=n,b" } else { "d3d11,dxgi,d3d10core=b" });
     if let Some(d) = desktop { c.arg("explorer").arg(format!("/desktop=EE,{d}")); }
     match ext_of(&file).as_str() {

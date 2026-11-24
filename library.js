@@ -284,13 +284,29 @@ function headIsWindows(b) {
 }
 // A zip with programs but no .dll inside: Windows or DOS? Look at the main program itself — the biggest .exe that is
 // not an installer or helper (a DOS game's main file is DOS, a Windows game's is Windows). General rule, no game list.
+const mainExe = list => list.filter(x => /\.exe$/i.test(x.name) && !/(^|\/)__MACOSX\//.test(x.name))
+  .filter(x => !/(^|[\/\\])(setup|install|unins|uninst|dosbox)[^\/\\]*$/i.test(x.name))
+  .sort((a, b) => b.size - a.size)[0];
 async function zipIsWindows(file, list) {
-  const exes = list.filter(x => /\.exe$/i.test(x.name) && !/(^|\/)__MACOSX\//.test(x.name))
-    .filter(x => !/(^|[\/\\])(setup|install|unins|uninst|dosbox)[^\/\\]*$/i.test(x.name))
-    .sort((a, b) => b.size - a.size);
-  const main = exes[0];
+  const main = mainExe(list);
   if (!main) return false;
   try { return (await headIsWindows(await zipHead(file, main))) === true; } catch (e) { return false; }
+}
+// Same rule for RAR / 7z / tar: libarchive unpacks only the main .exe (a "solid" archive is decoded up to it) and we read its start
+const ARC_PEEK_MAX = 150 * 1024 * 1024;
+async function arcIsWindows(file) {
+  if (file.size > ARC_PEEK_MAX) return false;
+  try {
+    const { Archive } = await import('./engines/libarchive/libarchive.js');
+    Archive.init({ workerUrl: new URL('engines/libarchive/worker-bundle.js', location.href).href });
+    const arc = await Archive.open(file);
+    if (await arc.hasEncryptedData().catch(() => null)) return false;
+    const items = (await arc.getFilesArray()).map(x => ({ name: (x.path || '') + (x.file && x.file.name || ''), size: x.file && x.file.size || 0, f: x.file }));
+    const main = mainExe(items);
+    if (!main || !main.f || !main.f.extract) return false;
+    const one = await main.f.extract();
+    return headIsWindows(new Uint8Array(await one.slice(0, 4096).arrayBuffer())) === true;
+  } catch (e) { return false; }
 }
 // Looks at a file before it goes to the library. Returns null (ordinary game) or
 // { kind: 'heavy', sys, archive } — PSP / PS2, only in the app;
@@ -313,14 +329,18 @@ async function inspectFile(file) {
   if (ext === 'zip' || ext === 'rar') {
     let list = []; try { list = ext === 'zip' ? await zipEntries(file) : await rarEntries(file); } catch (e) {}
     const v = verdictFromList(list);
-    if (v || ext !== 'zip') return v;
+    if (v) return v;
     // no .dll: a Windows game (e.g. one .exe + its data) or a DOS game? Decided by the main .exe itself
-    return await zipIsWindows(file, list) ? { kind: 'windows', archive: true } : null;
+    if (!mainExe(list)) return null;
+    const win = ext === 'zip' ? await zipIsWindows(file, list) : await arcIsWindows(file);
+    return win ? { kind: 'windows', archive: true } : null;
   }
   if (ext === '7z' || /\.(tar|tgz|gz|xz|txz|bz2|tbz2|zst)$/i.test(file.name)) {
     if (file.size > 150 * 1024 * 1024) return { kind: 'heavy', sys: 'Большой образ диска', archive: true };
     let list = []; try { list = await listWithLibarchive(file); } catch (e) {}
-    return verdictFromList(list);
+    const v = verdictFromList(list);
+    if (v || !mainExe(list)) return v;
+    return await arcIsWindows(file) ? { kind: 'windows', archive: true } : null;
   }
   return null;
 }
