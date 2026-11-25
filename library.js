@@ -311,8 +311,19 @@ async function arcIsWindows(file) {
 // Looks at a file before it goes to the library. Returns null (ordinary game) or
 // { kind: 'heavy', sys, archive } — PSP / PS2, only in the app;
 // { kind: 'password' } — archive with a password; { kind: 'unsupported', msg } — format we can't open.
+// What kind of archive this really is, by its first bytes ("signature") — names lie: a 7z is sometimes called .zip
+function archSig(b) {
+  if (!b || b.length < 6) return null;
+  if (b[0] === 0x50 && b[1] === 0x4B && (b[2] === 3 || b[2] === 5 || b[2] === 7)) return 'zip';
+  if (b[0] === 0x52 && b[1] === 0x61 && b[2] === 0x72 && b[3] === 0x21 && b[4] === 0x1A && b[5] === 0x07) return 'rar';
+  if (b[0] === 0x37 && b[1] === 0x7A && b[2] === 0xBC && b[3] === 0xAF && b[4] === 0x27 && b[5] === 0x1C) return '7z';
+  return null;
+}
+async function archKind(file) { try { return archSig(new Uint8Array(await file.slice(0, 8).arrayBuffer())); } catch (e) { return null; } }
 async function inspectFile(file) {
-  const ext = (file.name.split('.').pop() || '').toLowerCase();
+  let ext = (file.name.split('.').pop() || '').toLowerCase();
+  const ak = await archKind(file);
+  if (ak && ak !== ext) { ext = ak; try { IS_APP && window.__TAURI__.core.invoke('core_log', { text: 'архив «' + file.name + '» на самом деле ' + ak }); } catch (e) {} }
   if (ext === 'msi') return { kind: 'windows', archive: false };
   if (ext === 'exe') { try { if (await exeIsWindows(file)) return { kind: 'windows', archive: false }; } catch (e) {} return null; }
   if (ext === 'cso' || ext === 'zso' || ext === 'pbp') return { kind: 'heavy', sys: 'PSP', archive: false };

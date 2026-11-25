@@ -511,7 +511,10 @@ pub fn window_shown(p: &Paths) -> bool {
         let mut found = false;
         for i in 0..CFArrayGetCount(list) {
             let d = CFArrayGetValueAtIndex(list, i);
-            if num(d, k_layer) != Some(0) { continue; }
+            // ordinary windows are layer 0, but a game that took the whole screen (display mode change, captured
+            // display) sits on a high "shielding" layer — that is still the program's window. Skip only the
+            // desktop (negative layers) and the menu-bar / Dock / status-icon layers (a tray icon is not a window).
+            match num(d, k_layer) { Some(l) if l >= 0 && !matches!(l, 20 | 24 | 25) => {}, _ => continue }
             let Some(pid) = num(d, k_pid) else { continue };
             let mut buf = [0u8; 4096];
             let n = libc::proc_pidpath(pid as i32, buf.as_mut_ptr() as *mut c_void, buf.len() as u32);
@@ -524,6 +527,31 @@ pub fn window_shown(p: &Paths) -> bool {
     }
     #[allow(unreachable_code)]
     { let _ = p; true }
+}
+
+/// Processes running from our Wine folder right now (each Windows program is one of them, wineserver too).
+/// Used to notice that a new program has started after the windows went away (an installer's «Run now»).
+/// Mac only; elsewhere: empty.
+pub fn wine_pids(p: &Paths) -> Vec<i32> {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        use std::ffi::c_void;
+        let wine_dir = std::fs::canonicalize(&p.wine).unwrap_or(p.wine.clone());
+        let mut pids = vec![0i32; 8192];
+        let n = libc::proc_listallpids(pids.as_mut_ptr() as *mut c_void, (pids.len() * 4) as i32);
+        if n <= 0 { return Vec::new(); }
+        pids.truncate(n as usize);
+        return pids.into_iter().filter(|&pid| {
+            if pid <= 0 { return false; }
+            let mut buf = [0u8; 4096];
+            let k = libc::proc_pidpath(pid, buf.as_mut_ptr() as *mut c_void, buf.len() as u32);
+            if k <= 0 { return false; }
+            let path = PathBuf::from(String::from_utf8_lossy(&buf[..k as usize]).into_owned());
+            path.starts_with(&wine_dir) || path.starts_with(&p.wine)
+        }).collect();
+    }
+    #[allow(unreachable_code)]
+    { let _ = p; Vec::new() }
 }
 
 /// What lies in C:\Program Files (both of them) — written to the log when no program was found after setup

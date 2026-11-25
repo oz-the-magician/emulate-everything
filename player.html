@@ -347,6 +347,24 @@ async function showChoicesLib(name, found) {
     b.onclick = () => location.replace('player.html?id=' + encodeURIComponent(it.id)); box.appendChild(b); });
   $('facts').after(box); $('cancelLink').textContent = 'Позже';
 }
+async function appHeavy(sys, bytes) {
+  const label = sys === 'PSP' ? 'PlayStation Portable' : 'PlayStation 2';
+  $('sysline').textContent = 'Выбрано вручную: ' + label;
+  dlog('Выбрано вручную: ' + label);
+  try {
+    const it = (await LIB.all()).find(x => x.id === LIB_ID);
+    if (!it) return;
+    let fields = { sys };
+    let head = bytes && bytes.subarray ? bytes.subarray(0, 8) : null;
+    if (archSig(head) || /\.(zip|rar|7z)$/i.test(it.gameFile || it.name || '')) {
+      $('sysline').textContent = 'Распаковываю архив…';
+      const r = await window.__TAURI__.core.invoke('extract_game', { rel: it.gameFile, onlyPs2: false });
+      fields = { gameFile: r.rel, size: r.size, name: r.rel.split('/').pop(), sys: r.sys || sys };
+    }
+    await LIB.patch(LIB_ID, fields);
+    location.replace('index.html#launch/' + encodeURIComponent(LIB_ID));
+  } catch (e) { $('sysline').textContent = 'Не получилось: ' + e; }
+}
 function finalize(blob, name, bytes, res) {
   document.querySelectorAll('.note').forEach(n=>n.remove());
   $('play').style.display=''; $('otherLink').style.display='';
@@ -360,7 +378,9 @@ function finalize(blob, name, bytes, res) {
     `<tr><td>Движок</td><td>${res && SYSTEMS[res.sys].engine==='none' ? 'пока нет — Windows запускается на этапе 3 роадмапа' : (picked.sys ? (SYSTEMS[picked.sys].engine==='jsdos' ? 'js-dos' : 'EmulatorJS (' + (SYSTEMS[picked.sys].core||'') + ')') : '—')}</td></tr>`;
   $('manual').innerHTML = (picked.sys?'':'<option value="" selected>— выберите систему —</option>') + Object.entries(SYSTEMS).map(([k,v])=>`<option value="${k}" ${k===picked.sys?'selected':''}>${v.name}</option>`).join('');
   if (!picked.sys) { $('play').style.display='none'; $('manual').style.display='inline-block'; $('otherLink').style.display='none'; }
-  $('manual').onchange = e => { if (!e.target.value) return; picked.sys = e.target.value; $('play').style.display = SYSTEMS[picked.sys].engine==='none' ? 'none' : ''; $('sysline').textContent = 'Выбрано вручную: ' + SYSTEMS[picked.sys].name; };
+  // app: PSP and PS2 run on their own launch screen (an archive is unpacked first)
+  if (LIB_ID && typeof LIB !== 'undefined' && LIB.isApp) $('manual').insertAdjacentHTML('beforeend', '<option value="app:PSP">PlayStation Portable (PSP)</option><option value="app:PS2">PlayStation 2</option>');
+  $('manual').onchange = e => { if (e.target.value.startsWith('app:')) { appHeavy(e.target.value.slice(4), bytes); return; } if (!e.target.value) return; picked.sys = e.target.value; $('play').style.display = SYSTEMS[picked.sys].engine==='none' ? 'none' : ''; $('sysline').textContent = 'Выбрано вручную: ' + SYSTEMS[picked.sys].name; };
   $('otherLink').onclick = e => { e.preventDefault(); $('manual').style.display='inline-block'; $('otherLink').style.display='none'; };
   // in the desktop app a Windows program goes to its own launch screen (Wine) instead of this browser player
   if (picked.sys && SYSTEMS[picked.sys].engine==='none' && LIB_ID && typeof LIB !== 'undefined' && LIB.isApp) {

@@ -642,7 +642,8 @@ if (LIB.isApp) window.__TAURI__.event.listen('win-main-exited', e => {
   const pl = e.payload || {};
   if (winMainWait) { const f = winMainWait; winMainWait = null; f(pl); return; }
   // a program closed by its own window button, but something of it still runs in the background: say we're closing
-  if (!pl.open && winPhase && winPhase.id === pl.id) { winPhase = { id: pl.id, text: 'Закрываю…' }; renderWinButtons(); }
+  // (only if a window has been shown: a launcher that ends before the program's window keeps «Запускаю…»)
+  if (pl.shown && !pl.open && winPhase && winPhase.id === pl.id) { winPhase = { id: pl.id, text: 'Закрываю…' }; renderWinButtons(); }
 });
 if (LIB.isApp) window.__TAURI__.event.listen('win-closed', async e => {
   const pl = e.payload || {}, id = pl.id, done = winWait; winWait = null; winRunning = null;
@@ -650,7 +651,8 @@ if (LIB.isApp) window.__TAURI__.event.listen('win-closed', async e => {
   const wasRun = winPhase && winPhase.id === id && !/установк/.test(winPhase.text);
   winPhase = null;
   // closed without ever showing a window: say so plainly, with what the program printed last
-  if (wasRun && !pl.shown) winState(`Программа закрылась, не&nbsp;открыв окно${pl.code ? ' (код ' + pl.code + ')' : ''}.${pl.err ? '<br><span style="opacity:.75;font-size:13px">' + pl.err.replace(/[<&]/g, c => c === '<' ? '&lt;' : '&amp;') + '</span>' : ''}<br>Подробности&nbsp;— в&nbsp;журнале engine-log.txt.`, true);
+  // технические строки Wine (pl.err) только в журнале: в сообщении они выглядят как причина, хотя часто это шум
+  if (wasRun && !pl.shown) winState(`Программа закрылась, не&nbsp;открыв окно${pl.code ? ' (код ' + pl.code + ')' : ''}.<br>Подробности&nbsp;— в&nbsp;журнале engine-log.txt.`, true);
   const g = games.find(x => x.id === id);
   if (g) await winUpdateSize(g);
   if (done) done(pl);

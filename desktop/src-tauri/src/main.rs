@@ -454,6 +454,9 @@ fn wine_paths(app: &tauri::AppHandle) -> Result<wine::Paths, String> {
     Ok(wine::Paths { wine: base.join("runtime"), tools: base.join("tools"), lib_root: root()? })
 }
 static WIN_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+// Number of the current Windows run: a watcher looks after its own run only and leaves as soon as a newer one
+// has started (a program opened right after its installer must not be ended by the installer's watcher)
+static WIN_RUN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 // Prepares the item's own Windows (first time ~1 minute) and lists what can be started
 #[tauri::command]
@@ -512,7 +515,13 @@ fn win_run(app: tauri::AppHandle, id: String, target: String, desktop: Option<St
     // · when the started process has ended (an installer, a launcher, a program closed by its red button) and no
     //   window of ours is left for CLEANUP_S seconds, ends whatever is still running in the background of this Windows
     //   (updaters, tray helpers, services) — otherwise the run would never end and the button would spin forever.
+    // A launcher (.bat with «start», a game launcher) ends at once and the real program is still starting up —
+    // heavier games under Wine need several seconds before their first window. So while no window has appeared
+    // yet in this run, wait longer (STARTUP_S); once windows have come and gone, CLEANUP_S is enough.
+    // If everything in this Windows ends by itself, wait_all below returns earlier anyway.
     const CLEANUP_S: u64 = 15;
+    const STARTUP_S: u64 = 60;
+    let run_no = WIN_RUN.fetch_add(1, SeqCst) + 1;
     let shown = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let main_done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     {
@@ -521,7 +530,12 @@ fn win_run(app: tauri::AppHandle, id: String, target: String, desktop: Option<St
             let t0 = std::time::Instant::now();
             let mut prev = false;
             let mut quiet_since: Option<std::time::Instant> = None;
-            while WIN_BUSY.load(SeqCst) {
+            // what runs in this Windows, to notice a program started after the windows went away
+            // (an installer's «Run now», a launcher handing over): that one gets the long wait for its window
+            let mut known: std::collections::HashSet<i32> = std::collections::HashSet::new();
+            let mut limit = STARTUP_S;
+            let mut tick: u64 = 0;
+            while WIN_BUSY.load(SeqCst) && WIN_RUN.load(SeqCst) == run_no {
                 let now = wine::window_shown(&p);
                 if now && !prev {
                     if !shown.swap(true, SeqCst) { retro::wine_note(&format!("окно программы появилось через {:.1} с", t0.elapsed().as_secs_f64())); }
@@ -531,14 +545,29 @@ fn win_run(app: tauri::AppHandle, id: String, target: String, desktop: Option<St
                 // (if a new window appears — a launcher handing over to the game — it becomes «Запущено» again)
                 if prev && !now && main_done.load(SeqCst) { let _ = app.emit("win-hidden", serde_json::json!({ "id": id })); }
                 prev = now;
-                if now || !main_done.load(SeqCst) { quiet_since = None; }
-                else {
-                    let q = *quiet_since.get_or_insert_with(std::time::Instant::now);
-                    if q.elapsed().as_secs() >= CLEANUP_S {
-                        retro::wine_note(&format!("окон нет {CLEANUP_S} с, а в фоне что-то осталось — завершаю фоновые процессы"));
-                        wine::kill(&p, &id);
-                        return;
+                tick += 1;
+                if now || !main_done.load(SeqCst) {
+                    quiet_since = None;
+                    limit = if shown.load(SeqCst) { CLEANUP_S } else { STARTUP_S };
+                    // while the program runs, look at the process list only now and then (every 5 s) — enough
+                    // to know what was there before the windows went away, and no load during play
+                    if tick % 10 == 1 { known = wine::wine_pids(&p).into_iter().collect(); }
+                } else {
+                    let pids: std::collections::HashSet<i32> = wine::wine_pids(&p).into_iter().collect();
+                    if !known.is_empty() && pids.iter().any(|x| !known.contains(x)) {
+                        // a new program has just started in this Windows: give it time to open its window
+                        if limit != STARTUP_S || quiet_since.is_some() { retro::wine_note("окон нет, но запустилась новая программа — жду её окно"); }
+                        quiet_since = Some(std::time::Instant::now());
+                        limit = STARTUP_S;
+                    } else {
+                        let q = *quiet_since.get_or_insert_with(std::time::Instant::now);
+                        if q.elapsed().as_secs() >= limit {
+                            retro::wine_note(&format!("окон нет {limit} с, а в фоне что-то осталось — завершаю фоновые процессы"));
+                            wine::kill(&p, &id);
+                            return;
+                        }
                     }
+                    known = pids;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(500));
             }
@@ -551,7 +580,7 @@ fn win_run(app: tauri::AppHandle, id: String, target: String, desktop: Option<St
         // an installer often opens the installed program at the end: tell the page whether a window is still open
         std::thread::sleep(std::time::Duration::from_millis(1500));
         let open_now = wine::window_shown(&p);
-        let _ = app.emit("win-main-exited", serde_json::json!({ "id": id, "code": code, "open": open_now }));
+        let _ = app.emit("win-main-exited", serde_json::json!({ "id": id, "code": code, "open": open_now, "shown": shown.load(SeqCst) }));
         wine::wait_all(&p, &id);
         retro::wine_note("Wine остановлен");
         WIN_BUSY.store(false, SeqCst);
