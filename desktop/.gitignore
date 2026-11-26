@@ -1,6 +1,5 @@
 node_modules/
 src-tauri/target/
 www/
-ejs/
 engines-native/
 engines-wine/

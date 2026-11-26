@@ -47,6 +47,7 @@ b{font-weight:500}
 .drop{background:rgba(255,255,255,.025);border:1px dashed rgba(255,255,255,.22);border-radius:28px;color:var(--g3)}
 .drop b{font-weight:300;font-size:26px}
 body.over .drop{border-color:var(--cu);background:rgba(226,165,139,.06)}
+.drop.libdrop b{font-size:20px}
 .chips span{font-weight:400;font-size:14px;padding:7px 15px;border-radius:999px;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.1);color:#d8dddb}
 .num{background:transparent;border:1px solid rgba(255,255,255,.22);color:var(--ink);font-weight:300;width:40px;height:40px}
 .note{background:var(--panel);border:1px solid var(--line);border-radius:18px}

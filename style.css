@@ -30,6 +30,10 @@ h1{font-size:40px;line-height:1.1;margin:0 0 8px;letter-spacing:-.02em}
 .drop{min-height:220px;border:2.5px dashed #8a8a8a;border-radius:16px;background:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;color:var(--g3)}
 .drop b{font-size:22px;color:var(--ink)}
 body.over .drop{border-color:var(--acc);background:#eef3fd}
+/* library: the add block on top of the file list — a low horizontal strip */
+.drop.libdrop{min-height:0;height:110px;flex:none;flex-direction:row;gap:18px;padding:0 24px}
+.drop.libdrop b{font-size:20px}
+@media (pointer:coarse),(max-width:760px){ .drop.libdrop{height:72px} .drop.libdrop>svg,.drop.libdrop b{display:none} }
 .chips{display:flex;flex-wrap:wrap;gap:8px}
 .chips span{font-size:13px;font-weight:600;padding:5px 12px;border-radius:14px;background:#fff;border:1.5px solid var(--g2)}
 .label{font-size:13px;font-weight:700;color:var(--g3);margin:0 0 10px}

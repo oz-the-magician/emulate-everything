@@ -87,12 +87,13 @@ function renderLibrary() {
     <aside class="side"><p class="label" style="padding:0 12px">Системы</p>
       ${[['Все', games.length], ...Object.entries(counts).sort()].map(([s, n]) => `<a data-f="${s}" class="${s === filter ? 'on' : ''}">${s}<span>${n}</span></a>`).join('')}</aside>
     <section class="main">
+      <div class="drop libdrop">${ic('file-up', 32, 1.5)}<b>Перетащите файл сюда</b>
+        <button class="btn pri" data-pick>${ic('upload', 18)}Добавить файл</button></div>
       <div class="tools"><label class="search">${ic('search', 18)}<input id="q" placeholder="Поиск по названию" value="${query}"></label>
-        <select id="sort"><option value="recent">Недавние</option><option value="name">По названию</option><option value="size">По размеру</option></select>
-        <button class="btn pri" data-pick>${ic('plus', 18)}Добавить файл</button></div>
+        <select id="sort"><option value="recent">Недавние</option><option value="name">По названию</option><option value="size">По размеру</option></select></div>
       <div class="grid">${list.map(cardHTML).join('') || '<span class="muted">Ничего не&nbsp;найдено</span>'}</div>
       <div class="foot"><b style="font-size:14px">${games.length} ${plural(games.length, 'файл', 'файла', 'файлов')} · занято ${fmtSize(total)}</b>
-        <span class="muted" style="flex:1;font-size:13px">Перетащите файл в&nbsp;окно, чтобы добавить</span>
+        <span style="flex:1"></span>
         <button class="btn dsec" id="clearAll">${ic('trash-2', 18)}Очистить библиотеку</button></div>
     </section></div>`;
   $('sort').value = sort;

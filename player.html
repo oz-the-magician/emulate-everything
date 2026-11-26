@@ -446,7 +446,7 @@ function tapToStart() {
   box.addEventListener('pointerdown', done, true);
 }
 // in the desktop app the emulator lives inside the app (works offline); on the website it comes from the EmulatorJS CDN
-const EJS_DATA = (typeof LIB !== 'undefined' && LIB.isApp) ? 'engines/ejs/' : 'https://cdn.emulatorjs.org/stable/data/';
+const EJS_DATA = 'engines/ejs/'; // our own copy (EmulatorJS 4.2.3, GPL-3.0) — the same on the site and in the app
 async function play() {
   const sys = SYSTEMS[picked.sys];
   if (sys.engine === 'none') { dlog('Не запускаю: ' + sys.name + ' — появится на этапе 3', 'warn'); return; }
