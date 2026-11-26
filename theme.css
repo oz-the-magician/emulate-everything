@@ -135,3 +135,22 @@ dialog h2{font-weight:400}
 .wopts[open] summary svg{transform:rotate(180deg)}
 .wopts summary:hover{background:rgba(255,255,255,.03);border-radius:14px}
 .wopts-body{display:flex;flex-direction:column;gap:16px;padding:4px 16px 16px}
+
+/* adding a file: a plaque at the bottom while it is looked into, copied and unpacked */
+#addbar{position:fixed;left:50%;bottom:24px;transform:translate(-50%,20px);width:min(440px,calc(100vw - 32px));background:#1b1d1e;color:var(--ink);
+  border:1px solid rgba(255,255,255,.12);border-radius:18px;padding:14px 18px;box-shadow:0 14px 40px rgba(0,0,0,.5);z-index:49;opacity:0;pointer-events:none;transition:.2s}
+#addbar.on{opacity:1;transform:translate(-50%,0)}
+#addbar .t{display:flex;align-items:center;gap:10px;font-size:14px}
+#addbar .t b{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1}
+#addbar .t .pc{color:var(--g3);font-variant-numeric:tabular-nums}
+#addbar .s{color:var(--g3);font-size:13px;margin:4px 0 10px}
+#addbar .m{height:4px;border-radius:4px;background:rgba(255,255,255,.08);overflow:hidden}
+#addbar .m i{display:block;height:100%;width:0;background:linear-gradient(90deg,#3a8f86,#e2a58b);transition:width .25s}
+#addbar .m.run i{width:30%;animation:ee-slide 1.2s ease-in-out infinite}
+@keyframes ee-slide{0%{transform:translateX(-100%)}100%{transform:translateX(340%)}}
+
+/* program choice: the recommended one stands out, the rest of the list folds away */
+.exes .choice.rec{border-color:var(--cu);background:rgba(226,165,139,.08)}
+.exes .tag{display:inline-block;font-size:11px;letter-spacing:.02em;padding:1px 8px;border-radius:999px;margin-left:8px;vertical-align:1px;background:rgba(255,255,255,.08);color:var(--g3)}
+.exes .choice.rec .tag{background:var(--cu);color:var(--oncu)}
+.exes .why{color:var(--g3);font-size:12px}

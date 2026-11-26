@@ -68,10 +68,18 @@ const DISK = (() => {
       return full;
     },
     async put(it) { const m = Object.assign({}, it); delete m.blob; delete m.state; delete m.cover; (await load())[it.id] = m; await save(); },
-    async addFile(item, file) {
+    async addFile(item, file, onp) {
       const old = (await load())[item.id];
       item.gameFile = old && old.gameFile || 'Файлы/' + safe(item.name);
-      if (!old) await write(item.gameFile, new Uint8Array(await file.arrayBuffer()));
+      if (!old) {
+        // in parts of 32 МБ: the page shows how far it got, and a big file is never held in memory whole
+        const CH = 32 * 1024 * 1024;
+        for (let o = 0; o === 0 || o < file.size; o += CH) {
+          const part = new Uint8Array(await file.slice(o, o + CH).arrayBuffer());
+          await inv('write_bytes', part, { headers: { rel: encodeURIComponent(item.gameFile), append: o ? '1' : '0' } });
+          if (onp) onp(file.size ? Math.min(1, (o + CH) / file.size) : 1);
+        }
+      }
       Object.assign(item, { coverFile: old && old.coverFile, stateFile: old && old.stateFile });
       await this.put(item);
     },
@@ -90,7 +98,7 @@ const DISK = (() => {
       Object.assign(it, rest); await this.put(it);
     },
     async remove(it) {
-      for (const f of [it.gameFile, it.coverFile, it.stateFile, it.win && it.win.bottle]) if (f) { try { await inv('trash', { rel: f }); } catch (e) {} }
+      for (const f of [it.gameFile, it.coverFile, it.stateFile, it.win && it.win.bottle, it.mac && it.mac.dir]) if (f) { try { await inv('trash', { rel: f }); } catch (e) {} }
       delete (await load())[it.id]; await save();
     },
     coverURL(g) { return g.coverFile ? url(g.coverFile) + '?v=' + (g.coverAt || 0) : null; },
@@ -103,14 +111,14 @@ const LIB = {
   isApp: IS_APP,
   all: () => STORE.all(),
   get: id => STORE.get(id),
-  async add(file) {
+  async add(file, onp) {
     try { !IS_APP && navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {}
     const id = file.name + '|' + file.size;
     const old = IS_APP ? (await STORE.all()).find(x => x.id === id) : await STORE.get(id);
     const item = Object.assign({}, old || {}, { id, name: file.name, title: old ? old.title : cleanTitle(file.name), size: file.size,
       sys: old ? old.sys : guessSys(file.name), added: old ? old.added : Date.now(), played: Date.now() });
     if (!old || (/\.(iso|bin|img)$/i.test(file.name) && !['PSP', 'PS2'].includes(old.sys))) { const d = await sniffDisc(file); if (d) item.sys = d; }
-    await STORE.addFile(item, file); return item;
+    await STORE.addFile(item, file, onp); return item;
   },
   async patch(id, fields) { const it = IS_APP ? (await STORE.all()).find(x => x.id === id) : await STORE.get(id); if (!it) return; await STORE.patch(it, fields); return it; },
   async setSys(id, sys) { return this.patch(id, { sys, played: Date.now(), launched: Date.now() }); },
@@ -122,7 +130,7 @@ const LIB = {
 const coverSize = g => g.coverSize || (g.cover ? g.cover.size : 0);
 const stateSize = g => g.stateSize || (g.state ? g.state.byteLength : 0);
 
-function itemSize(g) { return g.size + coverSize(g) + stateSize(g) + (g.win && g.win.size || 0); }
+function itemSize(g) { return g.size + coverSize(g) + stateSize(g) + (g.win && g.win.size || 0) + (g.mac && g.mac.size || 0); }
 function fmtSize(b) { const u = ['Б','КБ','МБ','ГБ']; let i = 0; while (b >= 1024 && i < 3) { b /= 1024; i++; }
   return (i ? b.toFixed(b < 10 ? 1 : 0) : b).toString().replace('.', ',') + ' ' + u[i]; }
 function plural(n, a, b, c) { const m = n % 10, h = n % 100; return m === 1 && h !== 11 ? a : m >= 2 && m <= 4 && (h < 12 || h > 14) ? b : c; }
@@ -248,8 +256,13 @@ async function listWithLibarchive(file) {
   return enc && !list.length ? [{ name: '', size: 0, enc: true }] : list;
 }
 const DISC_RE = /\.(iso|bin|img|chd)$/i;
+// A program for Mac inside the archive: a folder «….app» with Contents/Info.plist or Contents/MacOS/
+const MAC_APP_RE = /(^|[\/\\])[^\/\\]+\.app[\/\\]Contents[\/\\](Info\.plist$|MacOS[\/\\])/i;
 const verdictFromList = list => {
   if (list.some(x => x.enc)) return { kind: 'password' };
+  // .app: a "wrapper" with Windows programs inside (its own Wine + the game) is a Windows item; otherwise a Mac program
+  if (list.some(x => MAC_APP_RE.test(x.name)))
+    return list.some(x => /\.(exe|msi)$/i.test(x.name) && !/(^|\/)__MACOSX\//.test(x.name)) ? { kind: 'windows', archive: true, wrapper: true } : { kind: 'mac', archive: true };
   if (list.some(x => /\.(cso|zso|pbp)$/i.test(x.name) || /(^|[\/\\])PSP_GAME[\/\\]/i.test(x.name))) return { kind: 'heavy', sys: 'PSP', archive: true };
   if (list.some(x => /\.(jso|dax)$/i.test(x.name))) return { kind: 'unsupported', msg: 'В&nbsp;архиве образ PSP в&nbsp;формате JSO или DAX&nbsp;— его движок не&nbsp;открывает. Перепакуйте его в&nbsp;.iso или .cso (например, программой UMDGen) и&nbsp;бросьте снова.' };
   if (list.some(x => /\.ecm$/i.test(x.name))) return { kind: 'unsupported', msg: 'В&nbsp;архиве образ в&nbsp;формате ECM. Сначала раскодируйте его в&nbsp;.bin программой unecm, потом бросьте .bin и&nbsp;.cue.' };

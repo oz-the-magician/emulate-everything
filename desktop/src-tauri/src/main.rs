@@ -87,6 +87,12 @@ fn write_bytes(request: tauri::ipc::Request) -> Result<(), String> {
     let tauri::ipc::InvokeBody::Raw(data) = request.body() else { return Err("expected raw body".into()) };
     let p = inside(&rel)?;
     if let Some(parent) = p.parent() { std::fs::create_dir_all(parent).map_err(|e| e.to_string())?; }
+    // big files come in parts (so the page can show progress and doesn't hold the whole file in memory): append to what is there
+    if request.headers().get("append").and_then(|v| v.to_str().ok()) == Some("1") {
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new().append(true).open(&p).map_err(|e| e.to_string())?;
+        return f.write_all(data).map_err(|e| e.to_string());
+    }
     std::fs::write(p, data).map_err(|e| e.to_string())
 }
 
@@ -479,6 +485,70 @@ async fn win_inspect(id: String, target: String) -> Result<serde_json::Value, St
     }).await.map_err(|e| e.to_string())
 }
 
+// A program for Mac (an .app inside an archive): unpacked once into the library (Mac/m-…), then opened by macOS itself.
+// Nothing is emulated — on a Mac it is a native program; the library only keeps it in one place with the rest.
+fn find_app(dir: &std::path::Path) -> Option<PathBuf> {
+    // the shallowest .app with Contents/Info.plist (an .app may hold other .app inside — the outer one is the program)
+    let mut level = vec![dir.to_path_buf()];
+    for _ in 0..5 {
+        let mut next = Vec::new();
+        for d in &level {
+            let Ok(rd) = std::fs::read_dir(d) else { continue };
+            let mut items: Vec<_> = rd.flatten().map(|e| e.path()).collect();
+            items.sort();
+            for p in items {
+                let Ok(m) = std::fs::symlink_metadata(&p) else { continue };
+                if !m.is_dir() || p.file_name().map(|n| n == "__MACOSX").unwrap_or(false) { continue; }
+                if p.extension().map(|x| x.eq_ignore_ascii_case("app")).unwrap_or(false) && p.join("Contents").join("Info.plist").exists() { return Some(p); }
+                next.push(p);
+            }
+        }
+        level = next;
+    }
+    None
+}
+
+#[tauri::command]
+async fn mac_open(id: String, rel: String) -> Result<serde_json::Value, String> {
+    let r = root()?;
+    let src = inside(&rel)?;
+    retro::log_open(&r.join("engine-log.txt"), &format!("Mac · {}", src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
+    let res = tauri::async_runtime::spawn_blocking(move || -> Result<serde_json::Value, String> {
+        #[cfg(not(target_os = "macos"))]
+        { let _ = (&r, &src, &id); return Err("Это программа для Mac: она запускается только на Mac.".into()); }
+        #[cfg(target_os = "macos")]
+        {
+            let dir_rel = format!("Mac/m-{:012x}", wine::id_hash(&id));
+            let dest = r.join(&dir_rel);
+            if find_app(&dest).is_none() {
+                let _ = std::fs::remove_dir_all(&dest);
+                std::fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
+                retro::page_note("распаковываю программу для Mac…");
+                // ditto keeps what a Mac program needs (permissions, links, signatures); other archives — tar
+                let zip = src.extension().map(|x| x.eq_ignore_ascii_case("zip")).unwrap_or(false);
+                let out = if zip { std::process::Command::new("ditto").arg("-x").arg("-k").arg(&src).arg(&dest).output() }
+                          else { std::process::Command::new("tar").arg("-xf").arg(&src).arg("-C").arg(&dest).output() }.map_err(|e| e.to_string())?;
+                if !out.status.success() {
+                    let _ = std::fs::remove_dir_all(&dest);
+                    return Err(format!("архив не распаковался: {}", String::from_utf8_lossy(&out.stderr).trim()));
+                }
+            }
+            let app = find_app(&dest).ok_or("В архиве не нашлось программы для Mac (.app).")?;
+            let name = app.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            retro::page_note(&format!("открываю {}", app.strip_prefix(&r).unwrap_or(&app).display()));
+            let st = std::process::Command::new("open").arg(&app).output().map_err(|e| e.to_string())?;
+            if !st.status.success() {
+                let why = String::from_utf8_lossy(&st.stderr).trim().to_string();
+                retro::page_note(&format!("macOS не открыла программу: {why}"));
+                return Err("macOS не открыла эту программу. Возможно, она сделана для другой версии macOS или повреждена (подробности в журнале).".into());
+            }
+            Ok(serde_json::json!({ "dir": dir_rel, "app": name, "size": wine::dir_size(&dest) }))
+        }
+    }).await.map_err(|e| e.to_string())?;
+    if let Err(e) = &res { retro::page_note(&format!("не получилось: {e}")); }
+    res
+}
+
 // Programs found in C: after an installer has run
 #[tauri::command]
 async fn win_exes(id: String) -> Result<serde_json::Value, String> {
@@ -622,7 +692,7 @@ fn main() {
         }).build())
         .invoke_handler(tauri::generate_handler![lib_root, read_text, write_text, write_bytes, trash, reveal, take_opened, read_external, launch_native, extract_game,
             core_start, core_frame, core_input, core_pause, core_stop, core_status, core_log,
-            win_prepare, win_exes, win_size, win_run, win_kill, win_unpack, win_inspect])
+            win_prepare, win_exes, win_size, win_run, win_kill, win_unpack, win_inspect, mac_open])
         .build(tauri::generate_context!())
         .expect("error while running Emulate Everything");
     #[allow(unused_variables)]

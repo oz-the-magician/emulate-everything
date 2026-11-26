@@ -16,10 +16,13 @@ use std::process::Command;
 pub struct Paths { pub wine: PathBuf, pub tools: PathBuf, pub lib_root: PathBuf }
 
 /// Folder name of an item's bottle (stable: the same item always gets the same bottle)
-pub fn bottle_rel(id: &str) -> String {
+pub fn bottle_rel(id: &str) -> String { format!("Windows/w-{:012x}", id_hash(id)) }
+
+/// Stable short number for an item (its folders keep the same name between runs)
+pub fn id_hash(id: &str) -> u64 {
     let mut h: u64 = 0xcbf29ce484222325;
     for b in id.as_bytes() { h ^= *b as u64; h = h.wrapping_mul(0x100000001b3); }
-    format!("Windows/w-{:012x}", h & 0xffff_ffff_ffff)
+    h & 0xffff_ffff_ffff
 }
 
 fn cmd(p: &Paths, prefix: &Path, prog: &str) -> Command {
@@ -83,6 +86,61 @@ fn helper_dir(rel_dir: &str) -> bool {
         "uninstall", "uninstaller", "installer", "__installer"].contains(&d))
 }
 
+/// Part of Wine itself, not of the program: a Mac "wrapper" (.app with its own Wine inside, like Wineskin, Porting Kit,
+/// CrossOver or a self-made one) brings hundreds of Wine's own .exe (debugger, notepad, regedit …) and its own Windows
+/// folder. None of them is ever "the program". General rule by folder layout, no names of particular wrappers' games.
+fn wine_internal(rel_dir: &str) -> bool {
+    let r = format!("/{}/", rel_dir.to_lowercase().replace('\\', "/"));
+    r.contains("/lib/wine/") || r.contains("/lib64/wine/") || r.contains("/drive_c/windows/")
+        || r.contains("/wswine.bundle/") || r.contains("/wineskin.app/") || r.contains("/wine.bundle/")
+        || r.split('/').any(|d| d.ends_with("-windows") || d.ends_with("-unix"))
+}
+
+/// What a Mac wrapper itself starts: its launch script and settings name the program (Wineskin keeps it as
+/// "Program Name and Path", a self-made wrapper in its start script). Returns the lower-case .exe names mentioned.
+fn wrapper_mentions(dir: &Path) -> std::collections::HashSet<String> {
+    let mut apps = Vec::new();
+    fn find_apps(d: &Path, depth: u32, out: &mut Vec<PathBuf>) {
+        if depth > 4 { return; }
+        let Ok(rd) = std::fs::read_dir(d) else { return };
+        for e in rd.flatten() {
+            let p = e.path();
+            let Ok(m) = std::fs::symlink_metadata(&p) else { continue };
+            if !m.is_dir() || e.file_name() == "__MACOSX" { continue; }
+            if ext_of(&p) == "app" { if p.join("Contents").is_dir() { out.push(p); } } else { find_apps(&p, depth + 1, out); }
+        }
+    }
+    find_apps(dir, 0, &mut apps);
+    let mut files = Vec::new();
+    for a in &apps {
+        let c = a.join("Contents");
+        for sub in [c.join("MacOS"), c.clone(), c.join("Resources")] {
+            let Ok(rd) = std::fs::read_dir(&sub) else { continue };
+            for e in rd.flatten() {
+                let p = e.path();
+                let ok = std::fs::symlink_metadata(&p).map(|m| m.is_file() && m.len() <= 4 << 20).unwrap_or(false);
+                if ok && (sub.ends_with("MacOS") || ext_of(&p) == "plist") { files.push(p); }
+            }
+        }
+    }
+    let mut out = std::collections::HashSet::new();
+    for f in files {
+        let Ok(b) = std::fs::read(&f) else { continue };
+        let s = String::from_utf8_lossy(&b).to_lowercase();
+        for (i, _) in s.match_indices(".exe") {
+            // the name before ".exe": once up to a space, once with spaces (names like «Моя игра.exe»)
+            for stop_at_space in [true, false] {
+                let name: String = s[..i].chars().rev()
+                    .take_while(|c| !matches!(*c, '\\' | '/' | '"' | '\'' | '=' | '<' | '>' | '\n' | '\r' | '\t' | '\0') && !(stop_at_space && *c == ' '))
+                    .collect::<Vec<_>>().into_iter().rev().collect();
+                let name = name.trim();
+                if !name.is_empty() && name.chars().count() <= 80 { out.insert(format!("{name}.exe")); }
+            }
+        }
+    }
+    out
+}
+
 /// Windows path (C:\…, D:\…, S:\…) → real file on the Mac
 pub fn to_unix(bottle: &Path, win: &str) -> Option<PathBuf> {
     let (drive, rest) = win.split_once(":\\").or_else(|| win.split_once(":/"))?;
@@ -115,8 +173,11 @@ fn find_exes(dir: &Path, drive: char, base: &Path, skip_dirs: &[&str], out: &mut
             find_exes(&p, drive, base, skip_dirs, out, depth + 1);
         } else if ["exe", "msi", "bat", "cmd"].contains(&ext_of(&p).as_str()) {
             let rel_dir = p.parent().and_then(|d| d.strip_prefix(base).ok()).map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
+            // Wine's own programs inside a wrapper: never offered first, never taken for an installer (and not read — there are hundreds)
+            let system = wine_internal(&rel_dir);
             out.push(serde_json::json!({ "path": to_win(drive, base, &p), "name": name, "size": m.len(),
-                "installer": looks_installer(&p), "inno": is_inno(&p), "helper": skip_exe(&name) || helper_dir(&rel_dir) }));
+                "installer": !system && looks_installer(&p), "inno": !system && is_inno(&p),
+                "helper": system || skip_exe(&name) || helper_dir(&rel_dir), "system": system }));
         }
     }
 }
@@ -147,7 +208,8 @@ pub fn installed_exes(bottle: &Path) -> Vec<serde_json::Value> {
 fn sort_cands(v: &mut Vec<serde_json::Value>) {
     // real programs first, then by size (the game is usually the biggest .exe)
     let script = |x: &serde_json::Value| x["name"].as_str().map(|n| { let n = n.to_lowercase(); n.ends_with(".bat") || n.ends_with(".cmd") }).unwrap_or(false);
-    v.sort_by_key(|x| (x["helper"].as_bool().unwrap_or(false), !script(x), std::cmp::Reverse(x["size"].as_u64().unwrap_or(0))));
+    let b = |x: &serde_json::Value, k: &str| x[k].as_bool().unwrap_or(false);
+    v.sort_by_key(|x| (b(x, "system"), b(x, "helper"), !b(x, "wrapper"), !script(x), std::cmp::Reverse(x["size"].as_u64().unwrap_or(0))));
     v.truncate(40);
 }
 
@@ -217,6 +279,14 @@ pub fn prepare(p: &Paths, id: &str, source: &Path) -> Result<serde_json::Value, 
         }
         let c = bottle.join("drive_c");
         find_exes(&dest, 'C', &c, &[], &mut cands, 0);
+        // a Mac wrapper around a Windows program: the program the wrapper itself starts is the one
+        let named = wrapper_mentions(&dest);
+        if !named.is_empty() {
+            for x in cands.iter_mut() {
+                let hit = !x["system"].as_bool().unwrap_or(false) && x["name"].as_str().map(|n| named.contains(&n.to_lowercase())).unwrap_or(false);
+                if hit { x["wrapper"] = serde_json::json!(true); }
+            }
+        }
     } else if ["iso", "img", "bin", "mdf"].contains(&ext.as_str()) {
         kind = "disc";
         let disc = bottle.join("disc");
@@ -287,13 +357,33 @@ pub fn run(p: &Paths, id: &str, target: &str, desktop: Option<&str>, args: Optio
         "bat" | "cmd" => { c.args(["cmd", "/c"]); }
         _ => {}
     }
-    c.arg(target).args(split_args(args.unwrap_or(""))).current_dir(&dir);
+    // Old programs often can't read their own folder when its path has non-Latin letters (Cyrillic, spaces in
+    // «Моя игра.app» …): they and their helpers (e.g. cnc-ddraw looking for its ddraw.ini) get a garbled path.
+    // Then the program's folder is also shown as its own drive G: and the program starts from there — a short Latin path.
+    let mut target = target.to_string();
+    if let Some((folder, name)) = target.rsplit_once('\\') {
+        if !folder.is_ascii() && (target.starts_with("C:") || target.starts_with("c:") || target.starts_with("D:") || target.starts_with("d:")) && link(&dir, &bottle.join("dosdevices").join("g:")).is_ok() {
+            crate::retro::wine_note(&format!("путь к программе с не-латинскими буквами: запускаю её как G:\\{name}"));
+            target = format!("G:\\{name}");
+        }
+    }
+    c.arg(&target).args(split_args(args.unwrap_or(""))).current_dir(&dir);
     c.spawn().map_err(|e| format!("Wine не запустился: {e}"))
 }
 
 /// The program draws through DirectDraw (most 2D Windows games of 1995–2005): it names ddraw.dll inside —
 /// in its import table or for loading it later. A general sign, no list of games.
 pub fn uses_ddraw(file: &Path) -> bool {
+    if mentions_ddraw(file) { return true; }
+    // many games draw through their own library next to the .exe (gfx.dll …), which is the one asking for DirectDraw
+    let Some(dir) = file.parent() else { return false };
+    let Ok(rd) = std::fs::read_dir(dir) else { return false };
+    rd.flatten().map(|e| e.path()).filter(|p| ext_of(p) == "dll"
+        && !p.file_name().map(|n| n.to_string_lossy().eq_ignore_ascii_case("ddraw.dll")).unwrap_or(false))
+        .take(60).any(|p| mentions_ddraw(&p))
+}
+
+fn mentions_ddraw(file: &Path) -> bool {
     use std::io::Read;
     let mut buf = Vec::new();
     if let Ok(f) = std::fs::File::open(file) { let _ = f.take(64 << 20).read_to_end(&mut buf); }
@@ -314,24 +404,39 @@ fn stretch_setup(p: &Paths, bottle: &Path, file: &Path, on: bool) -> bool {
     let dll = dir.join("ddraw.dll");
     let mark = dir.join("ddraw.ee-stretch");          // our sign: this ddraw.dll was put here by the app
     let ours_here = mark.exists();
+    let ini_mark = dir.join("ddraw.ee-ini");          // our sign: only the settings are ours, the ddraw.dll is the program's
     if !on || !uses_ddraw(file) || !src.join("ddraw.dll").exists() {
         if ours_here {
             let _ = std::fs::remove_file(&dll);
             let _ = std::fs::remove_file(&mark);
             crate::retro::wine_note("растягивание выключено: убрал cnc-ddraw, DirectDraw свой у Wine");
         }
+        if ini_mark.exists() { let _ = std::fs::remove_file(dir.join("ddraw.ini")); let _ = std::fs::remove_file(&ini_mark); }
         return false;
     }
     if dll.exists() && !ours_here {
-        crate::retro::wine_note("у программы свой ddraw.dll — растягивание не трогаю");
-        return false;
+        // The program brought its own cnc-ddraw (Mac wrappers do: they pass its settings in from outside, so there is
+        // no ddraw.ini next to it). Wine would ignore that ddraw.dll and use its own DirectDraw — the picture then gets
+        // a tiny window. So: the program's ddraw.dll is used, with our settings if it has none.
+        if !is_cnc_ddraw(&dll) {
+            crate::retro::wine_note("у программы свой ddraw.dll — растягивание не трогаю");
+            return false;
+        }
+        let ini = dir.join("ddraw.ini");
+        if !ini.exists() || ini_mark.exists() {   // none, or ours from an earlier start: (re)write it
+            let t = std::fs::read_to_string(src.join("ddraw.ini")).unwrap_or_default();
+            // its build is unknown (often an older or patched one): the plainest, most compatible way of drawing
+            if std::fs::write(&ini, stretch_ini(&t, &[("renderer", "gdi")])).is_ok() { let _ = std::fs::write(&ini_mark, "ddraw.ini here was put by Emulate Everything\n"); }
+        }
+        crate::retro::wine_note("у программы свой cnc-ddraw: включаю его, растягиваю на весь экран");
+        return true;
     }
     let mut ok = std::fs::copy(src.join("ddraw.dll"), &dll).is_ok();
     // settings: the game's own file stays if it is there; otherwise ours (only the main section is changed)
     let ini = dir.join("ddraw.ini");
     if ok && !ini.exists() {
         let t = std::fs::read_to_string(src.join("ddraw.ini")).unwrap_or_default();
-        ok = std::fs::write(&ini, stretch_ini(&t)).is_ok();
+        ok = std::fs::write(&ini, stretch_ini(&t, &[])).is_ok();
     }
     if ok && src.join("Shaders").is_dir() && !dir.join("Shaders").exists() {
         let _ = Command::new("cp").arg("-R").arg(src.join("Shaders")).arg(dir).status();
@@ -341,10 +446,17 @@ fn stretch_setup(p: &Paths, bottle: &Path, file: &Path, on: bool) -> bool {
     ok
 }
 
+/// A ddraw.dll that is cnc-ddraw (its own name is written inside)
+fn is_cnc_ddraw(dll: &Path) -> bool {
+    let b = std::fs::read(dll).unwrap_or_default();
+    b.windows(9).any(|w| w.eq_ignore_ascii_case(b"cnc-ddraw"))
+}
+
 /// cnc-ddraw settings for the Mac: a borderless window over the whole screen (no display mode switch), proportions kept.
 /// Only the main [ddraw] section changes; the per-game sections of the original file stay as they are.
-fn stretch_ini(t: &str) -> String {
-    let set = [("windowed", "true"), ("fullscreen", "true"), ("maintas", "true"), ("boxing", "false")];
+fn stretch_ini(t: &str, extra: &[(&str, &str)]) -> String {
+    let mut set = vec![("windowed", "true"), ("fullscreen", "true"), ("maintas", "true"), ("boxing", "false")];
+    set.extend_from_slice(extra);
     let mut main = true;
     t.lines().map(|l| {
         let s = l.trim();
@@ -373,7 +485,43 @@ pub fn guess_lang(file: &Path) -> Option<&'static str> {
     if let Ok(f) = std::fs::File::open(file) { let _ = f.take(64 << 20).read_to_end(&mut b); }
     if let Some(l) = resource_lang(&b) { return Some(l); }
     if sjis_text(&b) { return Some("ja"); }
+    // 3) many old programs keep their texts in files next to them (settings, scripts, dialogs): Russian text there
+    if file.parent().map(cp1251_text_near).unwrap_or(false) { return Some("ru"); }
     None
+}
+
+/// Russian words in Windows-1251 in the small text files of the program's folder (not in the .exe: in program code
+/// such byte runs occur by chance). A word = 3+ Cyrillic letters standing alone; three words are enough.
+fn cp1251_text_near(dir: &Path) -> bool {
+    let Ok(rd) = std::fs::read_dir(dir) else { return false };
+    let mut words = 0;
+    for e in rd.flatten().take(300) {
+        let p = e.path();
+        if ["exe", "dll", "drv", "ocx"].contains(&ext_of(&p).as_str()) { continue; }
+        let Ok(m) = std::fs::symlink_metadata(&p) else { continue };
+        if !m.is_file() || m.len() > 1 << 20 { continue; }
+        let Ok(b) = std::fs::read(&p) else { continue };
+        // a text file: hardly any control bytes
+        let ctrl = b.iter().filter(|&&c| c < 9 || (13 < c && c < 32)).count();
+        if b.is_empty() || ctrl * 50 > b.len() { continue; }
+        words += cp1251_words(&b);
+        if words >= 3 { return true; }
+    }
+    false
+}
+
+fn cp1251_words(b: &[u8]) -> usize {
+    let cyr = |c: u8| c >= 0xC0 || c == 0xA8 || c == 0xB8;
+    let (mut n, mut i) = (0, 0);
+    while i < b.len() {
+        if !cyr(b[i]) { i += 1; continue; }
+        let start = i;
+        while i < b.len() && cyr(b[i]) { i += 1; }
+        let w = &b[start..i];
+        let bounded = (start == 0 || !b[start - 1].is_ascii_alphanumeric()) && (i == b.len() || !b[i].is_ascii_alphanumeric());
+        if w.len() >= 3 && bounded && w.iter().any(|&c| c != w[0]) { n += 1; }
+    }
+    n
 }
 
 fn resource_lang(b: &[u8]) -> Option<&'static str> {

@@ -106,6 +106,7 @@ function fmtDate(t) { return t ? new Date(t).toLocaleString('ru-RU', { day: 'num
 function renderGame(id) {
   const g = games.find(x => x.id === id);
   if (!g) { location.hash = '#library'; return; }
+  if (LIB.isApp && g.sys === 'Mac') { renderMacLaunch(g); return; }
   if (LIB.isApp && isWinSys(g.sys)) { renderWinLaunch(g); return; }
   if (LIB.isApp && CORE_ENGINES[launchSys(g)]) { renderLaunch(id); return; }
   const sys = ctlSys(g), heavy = !!launchSys(g);
@@ -442,9 +443,22 @@ function bestExe(g, main) {
 async function choose(g, list, title, text) {
   const main = list.filter(x => !x.helper);
   if (main.length === 1) return main[0];
+  // a Mac wrapper says itself which program it starts
+  const wr = main.filter(x => x.wrapper);
+  if (wr.length === 1) { toast(`Запускаю ${exeName(wr[0].path)}&nbsp;— её запускает сама обёртка для&nbsp;Mac. Другую программу можно выбрать на&nbsp;экране файла.`); return wr[0]; }
   const b = bestExe(g, main);
   if (b) { toast(`Запускаю ${exeName(b.path)}. Другую программу можно выбрать на&nbsp;экране файла.`); return b; }
   return pickExe(g, list, title, text);
+}
+// Which program to suggest when we are not sure, and why — in words a person understands
+function recExe(g, main) {
+  const wr = main.filter(x => x.wrapper);
+  if (wr.length === 1) return { x: wr[0], why: 'её запускает сама обёртка для&nbsp;Mac' };
+  const b = bestExe(g, main);
+  if (b) return { x: b, why: 'название совпадает с&nbsp;названием файла' };
+  const prog = main.filter(x => !x.installer && !/\.(bat|cmd)$/i.test(x.path)).sort((a, c) => (c.size || 0) - (a.size || 0));
+  if (prog.length) return { x: prog[0], why: 'самая большая программа&nbsp;— обычно это и&nbsp;есть игра или программа' };
+  return null;
 }
 const WIN_LANGS = [['auto', 'Авто'], ['west', 'Западный (английский и др.)'], ['ru', 'Русский'], ['ja', 'Японский'], ['zh', 'Китайский (упрощённый)'], ['tw', 'Китайский (традиционный)'], ['ko', 'Корейский']];
 // «Настройки запуска» — one folded block; its first line says what is in force now
@@ -459,15 +473,28 @@ function winOptsSummary(w) {
 }
 function exeName(path) { return path.split('\\').pop(); }
 function exeDir(path) { return path.split('\\').slice(0, -1).join('\\') || path; }
-// Choice of the program to start; installers and helpers go to the end of the list
+// Choice of the program to start: the recommended one first (with the reason), then the other programs;
+// installers after them; helpers and Wine's own programs folded under «Показать остальные»
 function pickExe(g, list, title, text) {
   return new Promise(ok => {
     const d = $('dlg');
-    const shown = list.filter(x => !x.helper).concat(list.filter(x => x.helper)).slice(0, 12);
-    d.innerHTML = `<h2>${title}</h2><p class="muted" style="margin:0 0 12px">${text}</p>
-      <div class="exes">${shown.map((x, i) => `<button class="choice" data-i="${i}"><b>${exeName(x.path)}</b><span class="muted">${exeDir(x.path)}${x.size ? ' · ' + fmtSize(x.size) : ''}${x.installer ? ' · установщик' : x.helper ? ' · служебная' : ''}</span></button>`).join('')}</div>
+    const main = list.filter(x => !x.helper), rest = list.filter(x => x.helper).slice(0, 30);
+    const rec = recExe(g, main);
+    const order = rec ? [rec.x].concat(main.filter(x => x !== rec.x && !x.installer), main.filter(x => x !== rec.x && x.installer))
+      : main.filter(x => !x.installer).concat(main.filter(x => x.installer));
+    const top = order.slice(0, 12), all = top.concat(rest);
+    const kind = x => x.installer ? 'установщик' : x.system ? 'часть Wine' : x.helper ? 'служебная' : /\.(bat|cmd)$/i.test(x.path) ? 'запускающий файл' : 'программа';
+    const row = (x, i) => `<button class="choice ${rec && x === rec.x ? 'rec' : ''}" data-i="${i}"><b>${exeName(x.path)}<span class="tag">${rec && x === rec.x ? 'Рекомендуем' : kind(x)}</span></b>${rec && x === rec.x ? `<span class="why">Почему: ${rec.why}</span>` : ''}<span class="muted">${exeDir(x.path)}${x.size ? ' · ' + fmtSize(x.size) : ''}</span></button>`;
+    // nothing but helpers: show them right away
+    const fold = top.length && rest.length;
+    d.innerHTML = `<h2>${title}</h2><p class="muted" style="margin:0 0 12px">${text}${rec ? ' Если не&nbsp;уверены&nbsp;— берите рекомендованную: другую можно выбрать потом на&nbsp;экране файла.' : ''}</p>
+      <div class="exes">${top.map(row).join('')}
+        ${fold ? `<button class="altlink" id="dMore" style="align-self:flex-start;margin:4px 0">Показать остальные (${rest.length})&nbsp;— служебные, обычно не&nbsp;нужны</button><div id="dRest" style="display:contents">` : ''}
+        ${rest.map((x, j) => row(x, top.length + j)).join('')}${fold ? '</div>' : ''}</div>
       <div class="row"><button class="btn" style="min-height:48px;flex:1" id="dNo">Отмена</button></div>`;
-    d.querySelectorAll('[data-i]').forEach(b => b.onclick = () => { d.close(); ok(shown[+b.dataset.i]); });
+    d.querySelectorAll('[data-i]').forEach(b => b.onclick = () => { d.close(); ok(all[+b.dataset.i]); });
+    if ($('dMore')) { $('dRest').querySelectorAll('.choice').forEach(b => b.style.display = 'none');
+      $('dMore').onclick = () => { $('dRest').querySelectorAll('.choice').forEach(b => b.style.display = ''); $('dMore').remove(); }; }
     $('dNo').onclick = () => { d.close(); ok(null); };
     d.showModal();
   });
@@ -528,6 +555,11 @@ async function winPlay(g) {
       if (openAfterInstall) { winPhase = winRunning === g.id ? { id: g.id, text: '', shown: true } : null; renderWinButtons(); return; }
       return winPlay(g);
     }
+    // the very first start (program just chosen): learn its language and DirectDraw use before it runs, not after
+    if (g.win.inspectFor !== g.win.exe || g.win.inspectV !== INSPECT_V) {
+      try { const r = await inv('win_inspect', { id: g.id, target: g.win.exe });
+        await winSave(g, { ddraw: !!r.ddraw, langAuto: r.lang || null, inspectFor: g.win.exe, inspectV: INSPECT_V }); } catch (e) {}
+    }
     await LIB.patch(g.id, { played: Date.now(), launched: Date.now() });
     await winRun(g, g.win.exe, 'Запускаю…');
   } catch (e) {
@@ -564,6 +596,34 @@ function renderWinButtons() {
     : ic('play', 20) + 'Запустить';
   if ($('wKill')) $('wKill').hidden = !run;
 }
+// ---- Programs for Mac (desktop app on a Mac): unpacked from the archive once and opened by macOS itself, no emulation
+function renderMacLaunch(g) {
+  const m = g.mac || {};
+  const esc = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  $('view').innerHTML = cardShell(g, {
+    sub: 'Программа для&nbsp;Mac · откроется в&nbsp;своём окне',
+    mid: `<div class="ctrl">
+        <div><p class="label">Что запускается</p>${m.app ? `<div class="krow"><b>${esc(m.app)}</b></div>`
+          : `<p class="muted" style="margin:0">При первом запуске распакуем программу из&nbsp;архива. Её откроет сама macOS, как обычную программу&nbsp;— без эмуляции.</p>`}</div>
+        <div class="gpnote">${ic('hard-drive', 22)}<span>Распакованная программа: ${m.dir ? fmtSize(m.size || 0) : 'ещё не&nbsp;распакована'}, уйдёт в&nbsp;Корзину вместе с&nbsp;файлом.</span></div>
+      </div>`,
+    acts: `<button class="btn pri big" id="mPlay">${ic('play', 20)}Запустить</button>`,
+    line: notePanel('Управление', 'mouse', 'Клавиатура и&nbsp;мышь&nbsp;— как в&nbsp;самой программе') });
+  bindCard(g);
+  $('mPlay').onclick = async () => {
+    const b = $('mPlay'); b.disabled = true;
+    b.innerHTML = `<span class="spin" style="display:inline-flex">${ic('loader-circle', 20)}</span>${m.dir ? 'Открываю…' : 'Распаковываю…'}`;
+    elog('«Запустить»: ' + g.name + ' · программа для Mac');
+    try {
+      const r = await inv('mac_open', { id: g.id, rel: g.gameFile });
+      await LIB.patch(g.id, { mac: r, launched: Date.now(), played: Date.now() });
+      Object.assign(g, { mac: r, launched: Date.now() });
+      toast(`«${esc(r.app)}» открыта в&nbsp;своём окне.`);
+    } catch (e) { toast(String(e && e.message || e), 9000); }
+    if ($('mPlay')) renderMacLaunch(g);
+  };
+}
+const INSPECT_V = 2;   // 2: DirectDraw through the program's own libraries, Russian text in files next to the program
 function renderWinLaunch(g) {
   const w = g.win || {};
   $('view').innerHTML = cardShell(g, {
@@ -602,8 +662,9 @@ function renderWinLaunch(g) {
   if ($('wStretch')) $('wStretch').onchange = async e => { await winSave(g, { stretch: e.target.checked }); sum(); };
   if ($('wLang')) $('wLang').onchange = async e => { await winSave(g, { lang: e.target.value }); sum(); };
   // what the chosen program is (old DirectDraw game? made for which country's Windows?) — checked once per program
-  if (w.exe && w.inspectFor !== w.exe) inv('win_inspect', { id: g.id, target: w.exe }).then(async r => {
-    const exe = w.exe; await winSave(g, { ddraw: !!r.ddraw, langAuto: r.lang || null, inspectFor: exe });
+  // INSPECT_V: raised when the checks learn new signs — programs checked earlier are looked at again once
+  if (w.exe && (w.inspectFor !== w.exe || w.inspectV !== INSPECT_V)) inv('win_inspect', { id: g.id, target: w.exe }).then(async r => {
+    const exe = w.exe; await winSave(g, { ddraw: !!r.ddraw, langAuto: r.lang || null, inspectFor: exe, inspectV: INSPECT_V });
     if ($('wPlay') && $('wPlay').dataset.id === g.id && !winPhase) renderWinLaunch(g);   // still on this file's screen
   }).catch(() => {});
   if ($('wArgs')) {
@@ -684,7 +745,7 @@ function confirmDlg(title, text, ok, fn) {
   d.innerHTML = `<h2>${title}</h2><p class="muted" style="margin:0">${text}</p><div class="row"><button class="btn danger" style="flex:1;min-height:48px;font-size:16px" id="dOk">${ic('trash-2', 18)}${ok}</button><button class="btn" style="min-height:48px" id="dNo">Отмена</button></div>`;
   $('dOk').onclick = async () => { d.close(); await fn(); }; $('dNo').onclick = () => d.close(); d.showModal();
 }
-const NOT_GAME = /^(png|jpe?g|gif|webp|heic|bmp|tiff?|svg|mp4|mov|m4v|webm|avi|mkv|mp3|wav|m4a|aac|flac|ogg|pdf|txt|md|rtf|docx?|xlsx?|pptx?|key|pages|numbers|html?|dmg|pkg|app)$/i;
+const NOT_GAME = /^(png|jpe?g|gif|webp|heic|bmp|tiff?|svg|mp4|mov|m4v|webm|avi|mkv|mp3|wav|m4a|aac|flac|ogg|pdf|txt|md|rtf|docx?|xlsx?|pptx?|key|pages|numbers|html?|dmg|pkg)$/i;
 function infoDialog(title, text) {
   const d = $('dlg');
   d.innerHTML = `<h2>${title}</h2><p class="muted" style="margin:0">${text}</p><div class="row"><button class="btn pri" style="flex:1;min-height:48px" id="dNo">Понятно</button></div>`;
@@ -722,11 +783,39 @@ addEventListener('error', e => reportError('страница', e.error || e.mess
 addEventListener('unhandledrejection', e => reportError('страница', e.reason));
 // a line in engine-log.txt (app only)
 function elog(text) { try { if (LIB.isApp) window.__TAURI__.core.invoke('core_log', { text }); } catch (x) {} }
+// Files being added right now: the same file dropped again meanwhile is not added twice
+const ADDING = new Set();
+const addKey = f => f.name + '|' + f.size;
+// The plaque at the bottom while a big file is added: what happens now and, where known, how far
+const ADD_BIG = 20 * 1024 * 1024;
+function addBar(f, step, pct) {
+  let d = $('addbar'); if (!d) { d = document.createElement('div'); d.id = 'addbar'; document.body.appendChild(d); }
+  const nm = f.name.replace(/&/g, '&amp;').replace(/</g, '&lt;'), p = pct == null ? null : Math.round(pct * 100);
+  d.innerHTML = `<div class="t"><b>Добавляю «${nm}»</b><span class="pc">${p == null ? '' : p + '%'}</span></div>
+    <div class="s">${step} · ${fmtSize(f.size)}</div><div class="m ${p == null ? 'run' : ''}"><i style="${p == null ? '' : 'width:' + p + '%'}"></i></div>`;
+  d.classList.add('on');
+}
+function addBarOff() { if ($('addbar')) $('addbar').classList.remove('on'); }
+// A program for Mac is a folder, not a file: the page can't read it as it is — it has to be zipped first
+function folderDialog(name) {
+  if (/\.app$/i.test(name)) infoDialog('Это программа для&nbsp;Mac', `«${name}»&nbsp;— программа для&nbsp;macOS, а&nbsp;на&nbsp;деле это папка. Чтобы добавить её в&nbsp;библиотеку, сожмите её: в&nbsp;Finder нажмите на&nbsp;неё правой кнопкой → «Сжать». Получится файл .zip&nbsp;— перетащите сюда его.${LIB.isApp ? '' : ' Запускаются такие программы только в&nbsp;приложении Emulate Everything на&nbsp;Mac.'}`);
+  else infoDialog('Папку целиком добавить пока нельзя', `«${name}»&nbsp;— это папка. Сожмите её: в&nbsp;Finder нажмите на&nbsp;неё правой кнопкой → «Сжать». Получится файл .zip&nbsp;— перетащите сюда его.`);
+}
 async function addFiles(files) {
+  const dup = files.filter(f => ADDING.has(addKey(f)));
+  files = files.filter(f => !ADDING.has(addKey(f)));
+  if (dup.length) toast(`«${dup[0].name}» уже добавляется&nbsp;— подождите немного.`);
+  if (!files.length) return;
   try { if (LIB.isApp) window.__TAURI__.core.invoke('core_log', { text: 'добавляю: ' + files.map(f => f.name + ' (' + f.size + ' Б)').join(', ') }); } catch (x) {}
+  files.forEach(f => ADDING.add(addKey(f)));
   try { return await addFilesInner(files); } catch (e) { reportError('добавление файла', e); }
+  finally { files.forEach(f => ADDING.delete(addKey(f))); addBarOff(); }
 }
 async function addFilesInner(files) {
+  // «Программа.app» chosen or dropped where the page sees it only by name
+  const apps = files.filter(f => /\.app$/i.test(f.name));
+  files = files.filter(f => !apps.includes(f));
+  if (apps.length) folderDialog(apps[0].name);
   const skip = files.filter(f => NOT_GAME.test(f.name.split('.').pop()));
   files = files.filter(f => !skip.includes(f));
   if (skip.length) toast(`${skip.length === 1 ? '«' + skip[0].name + '»&nbsp;— такие файлы мы не&nbsp;запускаем, в&nbsp;библиотеку он&nbsp;не&nbsp;добавлен' : 'Пропущено файлов: ' + skip.length + '&nbsp;— такие файлы мы не&nbsp;запускаем, в&nbsp;библиотеку они не&nbsp;добавлены'}.`);
@@ -734,7 +823,12 @@ async function addFilesInner(files) {
   // heavy disc games (PSP / PS2): in the browser explain instead of failing; in the app unpack and keep
   const kept = [];
   for (const f of files) {
+    if (f.size >= ADD_BIG) addBar(f, 'Смотрю, что внутри');
     const r = await inspectFile(f);
+    if (r && r.kind === 'mac') {
+      if (!LIB.isApp || !IS_MAC) { infoDialog('Это программа для&nbsp;Mac', `«${f.name}»&nbsp;— программа для&nbsp;macOS. ${LIB.isApp ? 'Она запускается только на&nbsp;Mac.' : 'Она открывается в&nbsp;бесплатном приложении Emulate Everything на&nbsp;Mac, в&nbsp;браузере&nbsp;— нет.'}`); continue; }
+      kept.push({ f, h: null, mac: true }); continue;
+    }
     if (r && r.kind === 'password') { infoDialog('Архив с&nbsp;паролем', `«${f.name}» защищён паролем, и&nbsp;мы не&nbsp;можем заглянуть внутрь. Распакуйте его программой для архивов (на&nbsp;Mac подойдёт «The Unarchiver» или Keka), введите пароль, а&nbsp;потом бросьте сюда то, что внутри&nbsp;— или пересоберите архив без пароля.`); continue; }
     if (r && r.kind === 'unsupported') { infoDialog('Этот формат пока не&nbsp;открывается', r.msg); continue; }
     if (r && r.kind === 'windows') {
@@ -750,10 +844,11 @@ async function addFilesInner(files) {
   if (!kept.length) return;
   files = kept.map(x => x.f);
   let last;
-  for (const { f, h, win } of kept) {
-    last = await LIB.add(f);
+  for (const { f, h, win, mac } of kept) {
+    last = await LIB.add(f, f.size >= ADD_BIG ? p => addBar(f, 'Копирую в&nbsp;библиотеку', p) : null);
     if (win && last.sys !== 'Windows') last = await LIB.patch(last.id, { sys: 'Windows' }) || last;
-    if (h && LIB.isApp) last = await unpackInApp(last, h) || last;
+    if (mac && last.sys !== 'Mac') last = await LIB.patch(last.id, { sys: 'Mac' }) || last;
+    if (h && LIB.isApp) { if (f.size >= ADD_BIG) addBar(f, 'Распаковываю'); last = await unpackInApp(last, h) || last; }
   }
   if (files.length === 1 && last) { await refresh(); location.hash = '#game/' + encodeURIComponent(last.id); return; }
   location.hash = '#library'; refresh();
@@ -774,7 +869,14 @@ document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.ma
 $('pick').onchange = e => { e.target.files.length && addFiles([...e.target.files]); e.target.value = ''; };
 ['dragenter', 'dragover'].forEach(t => addEventListener(t, e => { e.preventDefault(); document.body.classList.add('over'); }));
 ['dragleave', 'drop'].forEach(t => addEventListener(t, e => { e.preventDefault(); if (t === 'drop' || !e.relatedTarget) document.body.classList.remove('over'); }));
-addEventListener('drop', e => { if (LIB.isApp) try { window.__TAURI__.core.invoke('core_log', { text: 'перетащили файлов: ' + e.dataTransfer.files.length }); } catch (x) {} e.dataTransfer.files.length && addFiles([...e.dataTransfer.files]); });
+addEventListener('drop', e => {
+  if (LIB.isApp) try { window.__TAURI__.core.invoke('core_log', { text: 'перетащили файлов: ' + e.dataTransfer.files.length }); } catch (x) {}
+  // folders (a Mac program is one) can't be read as files: explain instead (asked here — the list is gone after the event)
+  const dirs = [...(e.dataTransfer.items || [])].map(it => it.webkitGetAsEntry && it.webkitGetAsEntry()).filter(en => en && en.isDirectory).map(en => en.name);
+  const files = [...e.dataTransfer.files].filter(f => !dirs.includes(f.name));
+  if (dirs.length) folderDialog(dirs[0]);
+  files.length && addFiles(files);
+});
 addEventListener('hashchange', render);
 // iPhone in Safari: suggest adding to the Home Screen (full screen, and Safari won't wipe the library)
 (function () {
