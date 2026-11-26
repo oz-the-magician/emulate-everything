@@ -126,6 +126,23 @@ if (kmap) {
     else if (a === 'walk') WALK.add(c); else if (a === 'fast') FAST.add(c);
   }
 }
+// ---- key log for «не те кнопки»: the active layout once, then every press / release ----
+const RP_NAME = ['✕', '□', 'Select', 'Start', 'крестовина ↑', 'крестовина ↓', 'крестовина ←', 'крестовина →', '○', '△', 'L1', 'R1', 'L2', 'R2', 'L3', 'R3'];
+const DIR_NAME = d => d[1] < 0 ? '↑' : d[1] > 0 ? '↓' : d[0] < 0 ? '←' : '→';
+const keyName = c => c.replace(/^Key/, '').replace(/^Digit/, '').replace(/^Arrow/, 'стрелка ');
+function keyMeaning(c) {
+  const out = [];
+  if (c in KEYS) for (const n of [].concat(KEYS[c])) out.push(RP_NAME[n]);
+  if (STICK[c]) out.push('левый стик ' + DIR_NAME(STICK[c]));
+  if (RSTICK[c]) out.push('правый стик ' + DIR_NAME(RSTICK[c]));
+  if (WALK.has(c)) out.push('шагом'); if (FAST.has(c)) out.push('ускорение');
+  return out.length ? out.join(' + ') : 'ничего';
+}
+{
+  const all = new Set([...Object.keys(KEYS), ...Object.keys(STICK), ...Object.keys(RSTICK), ...WALK, ...FAST]);
+  plog('раскладка (' + (qs.get('sys') || ENGINE) + (kmap ? ', с экрана запуска' : ', встроенная') + '): ' +
+       [...all].map(c => keyName(c) + ' → ' + keyMeaning(c)).join(', '));
+}
 const held = new Set();
 let last = '';
 function send() {
@@ -170,9 +187,10 @@ addEventListener('keydown', e => {
   if (e.code === 'Escape') { setPause(!paused); return; }
   if (e.code === 'F1') { stripToggle(); return; }
   if (paused) { if (e.code === 'Enter') document.activeElement?.click?.(); return; }
+  plog('нажата ' + keyName(e.code) + ' → ' + keyMeaning(e.code));
   held.add(e.code); send();
 });
-addEventListener('keyup', e => { held.delete(e.code); send(); });
+addEventListener('keyup', e => { if (held.has(e.code)) plog('отпущена ' + keyName(e.code)); held.delete(e.code); send(); });
 addEventListener('blur', () => { held.clear(); send(); }); // no stuck keys after switching apps
 
 // ---- our pause menu ----

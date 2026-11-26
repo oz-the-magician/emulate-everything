@@ -106,6 +106,21 @@
   /* меню самого эмулятора прячем — всё нужное есть в нашей верхней полосе */
   /* (меню эмулятора временно не прячем — на iPhone это ломало запуск) */
   body:not(.dbg) #diag{display:none!important}
+  /* ---- на весь экран: только картинка в исходных пропорциях + линия клавиш внизу (F1), как у PSP/PS2 ---- */
+  #aFull{display:none}
+  body.full #gTop,body.full .side,body.full #gHint{display:none!important}
+  body.full #stage{background:#000!important}
+  body.full #playArea{padding:0!important;gap:0!important}
+  body.full #center{gap:0}
+  body.full #gameBox{cursor:none}
+  #fStrip{display:none;position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:60;gap:11px;align-items:center;flex-wrap:wrap;justify-content:center;max-width:94vw;
+    padding:10px 18px;border-radius:14px;background:rgba(20,20,20,.72);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);color:#fff;font-size:13px;transition:opacity .6s ease;pointer-events:none}
+  body.full #fStrip{display:flex}
+  #fStrip.off{opacity:0}
+  #fStrip .it{display:flex;gap:6px;align-items:center;white-space:nowrap}
+  #fStrip .it span,#fStrip .hint{color:rgba(255,255,255,.7);white-space:nowrap}
+  #fStrip kbd{font:600 12px Onest,Inter,system-ui,sans-serif;min-width:22px;height:22px;padding:0 6px;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;border-radius:6px;background:rgba(255,255,255,.14);color:#fff}
+  @media (pointer:coarse){ #aFull{display:none!important} }
   .tapStart{position:absolute;inset:0;z-index:50;pointer-events:none;background:rgba(15,15,15,.92);display:flex;align-items:center;justify-content:center;color:#fff;text-align:center}
   .tapStart div{display:flex;flex-direction:column;align-items:center;gap:12px}
   .tapStart b{font-size:18px}
@@ -138,8 +153,9 @@
   <div id="log"></div>
 </div>
 <div id="stage">
-  <div id="gTop"><button id="gMenu" class="sec ib" type="button" title="В библиотеку" onclick="location.href='index.html#library'"><i data-ic="arrow-left"></i><span>В библиотеку</span></button><div class="ttl"><div id="gTitle" style="font-weight:700"></div><div id="gSys" class="muted" style="font-size:12px"></div></div><div id="gAct" class="row" style="display:none;gap:8px"><button class="sec ib" type="button" id="aPause" title="Пауза"><i data-ic="pause"></i><span>Пауза</span></button><button class="sec ib" type="button" id="aSave" title="Сохранить"><i data-ic="save"></i><span>Сохранить</span></button><button class="sec ib" type="button" id="aLoad" title="Загрузить"><i data-ic="history"></i><span>Загрузить</span></button></div><div id="svc" class="row"></div><button type="button" class="dbgBtn" onclick="document.body.classList.toggle('dbg')">Журнал</button></div>
+  <div id="gTop"><button id="gMenu" class="sec ib" type="button" title="В библиотеку" onclick="location.href='index.html#library'"><i data-ic="arrow-left"></i><span>В библиотеку</span></button><div class="ttl"><div id="gTitle" style="font-weight:700"></div><div id="gSys" class="muted" style="font-size:12px"></div></div><div id="gAct" class="row" style="display:none;gap:8px"><button class="sec ib" type="button" id="aPause" title="Пауза"><i data-ic="pause"></i><span>Пауза</span></button><button class="sec ib" type="button" id="aSave" title="Сохранить"><i data-ic="save"></i><span>Сохранить</span></button><button class="sec ib" type="button" id="aLoad" title="Загрузить"><i data-ic="history"></i><span>Загрузить</span></button></div><button class="sec ib" type="button" id="aFull" title="На весь экран (двойной щелчок по картинке)"><i data-ic="maximize"></i><span>На весь экран</span></button><div id="svc" class="row"></div><button type="button" class="dbgBtn" onclick="document.body.classList.toggle('dbg')">Журнал</button></div>
   <div id="playArea"><div id="padL" class="side"></div><div id="center"><div id="gameBox"><div id="game"></div></div><div id="gHint"></div></div><div id="padR" class="side"></div></div>
+  <div id="fStrip" class="off"></div>
 </div>
 <div id="diag"></div>
 <div id="dbg"><header><b>Журнал отладки</b><button id="dbgCopy" type="button">Скопировать</button><button id="dbgMin" type="button">Свернуть</button></header><div id="dbgLog"></div></div>
@@ -447,7 +463,7 @@ async function play() {
   dlog('Запуск: ' + SYSTEMS[picked.sys].name + ' · файл ' + picked.name + ' · совместимость ' + (compat?'вкл':'выкл'));
   $('ui').style.display='none'; $('stage').style.display='flex'; const g=$('game');
   $('gTitle').textContent = $('title').textContent; $('gSys').textContent = SYSTEMS[picked.sys].name;
-  renderPad(picked.sys); fitGame(picked.sys);
+  renderPad(picked.sys); fitGame(picked.sys); $('aFull').style.display='inline-flex';
   const diag = () => { const st=$('stage').getBoundingClientRect(); dlog('Рамка: '+Math.round(st.width)+'×'+Math.round(st.height)+' · окно игры в документе: '+(document.body.contains(g)?'да':'НЕТ')); const r=g.getBoundingClientRect(); const cs=[...g.querySelectorAll('canvas')].map(c=>{const b=c.getBoundingClientRect();return Math.round(b.width)+'×'+Math.round(b.height)+' (внутр. '+c.width+'×'+c.height+')';});
     dlog('Проверка окна: ' + Math.round(r.width)+'×'+Math.round(r.height)+' · холстов: '+cs.length+(cs.length?' · '+cs.join(', '):''), cs.length?'':'warn');
     $('diag').style.display='block'; $('diag').textContent='Окно игры: '+Math.round(r.width)+'×'+Math.round(r.height)+' · холстов: '+cs.length+(cs.length?' · '+cs.join(', '):'')+' · совместимость: '+(compat?'вкл':'выкл')+'\nНажмите на эту строку, чтобы скрыть'; };
@@ -510,7 +526,7 @@ const PADS = {
   n64:   {lsh:[B('L','q',10)], rsh:[B('R','e',11)], face:{kind:'grid2', btns:[B('B','z',1),B('A','x',0)]}, svc:[B('Z','Shift',12),B('START','Enter',3)]},
 };
 const PAD_OF = {nes:'two',gb:'two',gg:'two',lynx:'two',ngp:'two',ws:'two',pce:'two',a7800:'two',a2600:'two',coleco:'two',snes:'snes',gba:'gba',md:'md',s32x:'md',segacd:'md',sms:'sms',psx:'psx',n64:'n64'};
-let KEYMAP = {}; const ELS = {}; let PADIT = null, PADMAP = null; // PADIT: the library item (its own keys), PADMAP: button → keys
+let KEYMAP = {}; const ELS = {}; let PADIT = null, PADMAP = null; let PADALL = []; // PADIT: the library item (its own keys), PADMAP: button → keys
 const capOf = code => !code ? '' : code.startsWith('Arrow') ? '' : code === 'Space' ? 'Пробел' : code.replace(/^Key|^Digit/, '');
 function pbHTML(b, extra){ const c = PADMAP && PADMAP[b.idx] ? capOf(PADMAP[b.idx][0]) : ''; return `<div class="pb ${extra||''}" data-idx="${b.idx}"><div class="k">${b.label}</div><div class="cap">${c}</div></div>`; }
 function setBtn(idx, on){
@@ -523,6 +539,7 @@ function renderPad(sysKey){
   KEYMAP = {}; for (const k in ELS) delete ELS[k];
   const pm = pk && PADCTL.map(pk, PADIT && PADIT.ctl); PADMAP = pm ? pm.map : null;
   if (pm) for (const idx in PADMAP) PADMAP[idx].forEach(code => { KEYMAP[code] = +idx; });
+  PADALL = [];
   if (!pk) { $('gHint').textContent = sysKey==='dos' ? 'DOS: управление с клавиатуры, как на старом компьютере' : ''; return; }
   const P = PADS[pk]; const all = [];
   const d = DPAD; all.push(d.up,d.down,d.left,d.right);
@@ -533,7 +550,7 @@ function renderPad(sysKey){
   else face = `<div class="${P.face.kind}">${P.face.btns.map(b=>pbHTML(b)).join('')}</div>`;
   R.innerHTML = (P.rsh ? `<div class="row">${P.rsh.map(b=>pbHTML(b)).join('')}</div>` : '') + face;
   S.innerHTML = P.svc.map(b=>pbHTML(b,'pill')).join('');
-  all.push(...(P.lsh||[]),...(P.rsh||[]),...P.face.btns,...P.svc);
+  all.push(...(P.lsh||[]),...(P.rsh||[]),...P.face.btns,...P.svc); PADALL = all;
   document.querySelectorAll('#stage .pb').forEach(el => { const i=+el.dataset.idx; (ELS[i]=ELS[i]||[]).push(el);
     el.addEventListener('pointerdown', e => { e.preventDefault(); el.setPointerCapture(e.pointerId); setBtn(i,true); });
     ['pointerup','pointercancel'].forEach(t => el.addEventListener(t, () => setBtn(i,false))); });
@@ -553,6 +570,10 @@ function renderPad(sysKey){
 }, true));
 function fitGame(sysKey){
   const [w,h] = NATIVE[sysKey] || [320,240]; const c = $('center').getBoundingClientRect();
+  if (FULL) { // на весь экран: максимум, без искажений (поля по бокам или сверху-снизу)
+    const k = Math.min(innerWidth / w, innerHeight / h);
+    $('gameBox').style.width = Math.floor(w*k)+'px'; $('gameBox').style.height = Math.floor(h*k)+'px'; return;
+  }
   const portrait = innerHeight > innerWidth && getComputedStyle($('center')).order === '-1';
   const availH = portrait ? innerHeight * 0.5 : Math.min(c.height, innerHeight - $('gTop').offsetHeight - 24);
   let k = Math.min(c.width / w, availH / h);
@@ -561,6 +582,45 @@ function fitGame(sysKey){
   dlog('Экран игры: ' + w + '×' + h + ' ×' + k + ' = ' + (w*k) + '×' + (h*k));
 }
 window.addEventListener('resize', () => { if (picked && $('stage').style.display==='flex') fitGame(picked.sys); });
+
+// ---------- на весь экран ----------
+let FULL = false, stripTimer;
+const KNAME = {ArrowUp:'↑',ArrowDown:'↓',ArrowLeft:'←',ArrowRight:'→',Space:'Пробел',Enter:'Enter',ShiftLeft:'Shift',ShiftRight:'Shift',Tab:'Tab',Backspace:'⌫'};
+const kName = c => KNAME[c] || c.replace(/^Key|^Digit|^Numpad/, '');
+function stripHTML() {
+  const it = (l, keys) => `<div class="it"><span>${l}</span>${keys.map(k => `<kbd>${k}</kbd>`).join('')}</div>`;
+  const parts = [];
+  if (PADMAP && PADALL.length) {
+    const dirs = [4,5,6,7].map(i => (PADMAP[i] || [])[0]);
+    parts.push(dirs.every(c => c && c.startsWith('Arrow')) ? it('Крестовина', ['стрелки']) : it('Крестовина', dirs.map(c => c ? kName(c) : '—')));
+    for (const b of PADALL) if (b.idx < 4 || b.idx > 7) { const ks = PADMAP[b.idx] || []; if (ks.length) parts.push(it(b.label, ks.slice(0, 2).map(kName))); }
+  } else if (picked && picked.sys === 'dos') parts.push('<div class="hint">DOS: клавиатура как на&nbsp;старом компьютере</div>');
+  return parts.join('') + '<div class="hint">Esc — выйти из&nbsp;полного экрана · F1 — показать / скрыть</div>';
+}
+const stripShow = () => { const s = $('fStrip'); s.innerHTML = stripHTML(); s.classList.remove('off'); clearTimeout(stripTimer); stripTimer = setTimeout(() => s.classList.add('off'), 10000); };
+const stripToggle = () => $('fStrip').classList.contains('off') ? stripShow() : (clearTimeout(stripTimer), $('fStrip').classList.add('off'));
+const fsEl = () => document.fullscreenElement || document.webkitFullscreenElement;
+async function setFull(on) {
+  if (on === FULL) return;
+  FULL = on; document.body.classList.toggle('full', on);
+  try {
+    if (IS_APP) await window.__TAURI__.core.invoke('win_fullscreen', { on });
+    else if (on) { const el = document.documentElement; await (el.requestFullscreen ? el.requestFullscreen() : el.webkitRequestFullscreen && el.webkitRequestFullscreen()); }
+    else if (fsEl()) await (document.exitFullscreen ? document.exitFullscreen() : document.webkitExitFullscreen());
+  } catch (e) { dlog('Полный экран: ' + e.message, 'warn'); } // браузер отказал — остаётся «во всё окно»
+  if (on) stripShow(); else { clearTimeout(stripTimer); $('fStrip').classList.add('off'); }
+  const refit = () => picked && fitGame(picked.sys);
+  requestAnimationFrame(refit); setTimeout(refit, 450); setTimeout(refit, 1000); // окно Mac разворачивается с анимацией
+  dlog(on ? 'На весь экран' : 'Обычный экран');
+}
+$('aFull').onclick = () => setFull(true);
+$('gameBox').addEventListener('dblclick', e => { if (matchMedia('(pointer:coarse)').matches) return; e.preventDefault(); e.stopPropagation(); setFull(!FULL); }, true);
+['fullscreenchange', 'webkitfullscreenchange'].forEach(t => document.addEventListener(t, () => { if (!IS_APP && FULL && !fsEl()) setFull(false); }));
+window.addEventListener('keydown', e => {
+  if ($('stage').style.display !== 'flex' || !FULL) return;
+  if (e.code === 'F1') { e.preventDefault(); e.stopImmediatePropagation(); stripToggle(); }
+  else if (e.code === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); setFull(false); }
+}, true);
 
 // ---------- события ----------
 $('pick').onchange = e => e.target.files[0] && handle(e.target.files[0]);

@@ -49,6 +49,22 @@ pub const DEV_ANALOG: u32 = 5;
 /// The pad chosen from the engine's own list (SET_CONTROLLER_INFO); plain RetroPad if it offers none
 static PAD_DEVICE: AtomicU32 = AtomicU32::new(1);
 pub const ID_MASK: u32 = 256;
+/// Which pad inputs the engine has asked for (each logged once per launch, for «не те кнопки» checks)
+static SEEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+const PAD_NAMES: [&str; 16] = ["✕ (B)", "□ (Y)", "Select", "Start", "крестовина вверх", "крестовина вниз", "крестовина влево", "крестовина вправо",
+                               "○ (A)", "△ (X)", "L1", "R1", "L2", "R2", "L3", "R3"];
+fn seen_input(device: u32, index: u32, id: u32) {
+    let (bit, what) = match (device & 0xff, index) {
+        (DEV_JOYPAD, _) if id == ID_MASK => (62, "все кнопки разом (одним запросом)".to_string()),
+        (DEV_JOYPAD, _) if id < 16 => (id, format!("кнопка {}", PAD_NAMES[id as usize])),
+        (DEV_ANALOG, 0) if id < 2 => (16 + id, format!("левый стик, ось {}", if id == 0 { "X" } else { "Y" })),
+        (DEV_ANALOG, 1) if id < 2 => (18 + id, format!("правый стик, ось {}", if id == 0 { "X" } else { "Y" })),
+        (DEV_ANALOG, 2) if id < 16 => (20 + id, format!("сила нажатия кнопки {}", PAD_NAMES[id as usize])),
+        _ => (63, format!("неизвестный вход (устройство {device}, {index}, {id})")),
+    };
+    let m = 1u64 << bit;
+    if SEEN.fetch_or(m, Ordering::Relaxed) & m == 0 { note(&format!("игра опрашивает: {what}")); }
+}
 
 // ---------- state shared with the page (any thread) ----------
 pub struct Frame { pub w: u32, pub h: u32, pub seq: u32, pub rgba: Vec<u8> }
@@ -397,6 +413,7 @@ fn engine_thread(s: Start, tx: &std::sync::mpsc::Sender<Result<(), String>>) -> 
             Ok(false) => { let _ = guarded(core.deinit); return Err("Движок не смог открыть этот файл.".into()); }
             Err(e) => return Err(engine_error("открытие игры", e)),
         }
+        SEEN.store(0, Ordering::Relaxed);
         let pad_dev = PAD_DEVICE.swap(DEV_JOYPAD, Ordering::SeqCst);
         note(&format!("джойстик для игрока 1: {}", if pad_dev == DEV_JOYPAD { "обычный".to_string() } else { format!("со стиками ({pad_dev})") }));
         port_dev(0, pad_dev);
@@ -691,6 +708,7 @@ unsafe extern "C" fn cb_batch(data: *const i16, frames: usize) -> usize {
 unsafe extern "C" fn cb_poll() {}
 unsafe extern "C" fn cb_state(port: u32, device: u32, index: u32, id: u32) -> i16 {
     if port != 0 { return 0; }
+    seen_input(device, index, id);
     let sh = shared();
     match device & 0xff {
         DEV_JOYPAD => {

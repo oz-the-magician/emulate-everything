@@ -431,6 +431,12 @@ async fn core_input(buttons: u32, ax: i32, ay: i32, rx: Option<i32>, ry: Option<
     s.rx.store(rx.unwrap_or(0).clamp(-32767, 32767), Relaxed); s.ry.store(ry.unwrap_or(0).clamp(-32767, 32767), Relaxed); s.fast.store(fast, Relaxed);
 }
 
+// «На весь экран» on the browser-engine game page: the app window itself goes fullscreen / back
+#[tauri::command]
+async fn win_fullscreen(app: tauri::AppHandle, on: bool) {
+    if let Some(w) = app.get_webview_window("main") { let _ = w.set_fullscreen(on); }
+}
+
 // A note from the game page into the engine log
 #[tauri::command]
 async fn core_log(text: String) { if let Ok(r) = root() { retro::ensure_log(&r.join("engine-log.txt")); } retro::page_note(&text); }
@@ -691,7 +697,7 @@ fn main() {
             }
         }).build())
         .invoke_handler(tauri::generate_handler![lib_root, read_text, write_text, write_bytes, trash, reveal, take_opened, read_external, launch_native, extract_game,
-            core_start, core_frame, core_input, core_pause, core_stop, core_status, core_log,
+            core_start, core_frame, core_input, core_pause, core_stop, core_status, core_log, win_fullscreen,
             win_prepare, win_exes, win_size, win_run, win_kill, win_unpack, win_inspect, mac_open])
         .build(tauri::generate_context!())
         .expect("error while running Emulate Everything");
