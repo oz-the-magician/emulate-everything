@@ -192,3 +192,25 @@ body{padding-top:env(safe-area-inset-top)}
 .launch .dinfo .chk{font-size:13px}
 @media (pointer:coarse), (max-width:760px){ .kpanel{display:none} }
 .launch .dinfo p:empty{display:none}
+
+/* «Ранняя версия» plaque in the top bar + the «Что работает» page */
+a.lnk{color:inherit;text-decoration:underline;text-underline-offset:3px}
+.about{max-width:880px;gap:28px}
+.about h1{font-size:32px;margin:0 0 8px}
+.about section{display:flex;flex-direction:column;gap:10px}
+.about .small{font-size:14px;margin:0}
+.slist{display:flex;flex-direction:column;border-top:1.5px solid var(--g2)}
+.srow{display:grid;grid-template-columns:240px 1fr 200px;gap:12px;padding:10px 0;border-bottom:1.5px solid var(--g2);font-size:14px;align-items:center}
+.srow b{font-weight:600}
+.btag{font-style:normal;font-size:12px;padding:2px 9px;border-radius:10px;border:1.5px solid var(--acc);color:var(--acc);white-space:nowrap}
+.lim{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:8px}
+@media (max-width:760px){ .srow{grid-template-columns:1fr;gap:2px} .about h1{font-size:26px} }
+
+/* system icons: in the «Системы» column and on «Что работает» */
+.side a{align-items:center;gap:10px}
+.side a em{flex:1;font-style:normal;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sic{display:inline-flex;flex:none;font-style:normal;color:var(--g3)}
+.side a.on .sic{color:inherit}
+.srow b{display:flex;align-items:center;gap:10px}
+.ver{font-size:13px;color:var(--g3);white-space:nowrap;margin-left:-16px}
+@media (max-width:760px){ .ver{display:none} }

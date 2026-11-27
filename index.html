@@ -21,7 +21,8 @@
 <body>
 <header class="bar">
   <div class="logo" id="logo"></div>
-  <nav><a data-v="home">Главная</a><a data-v="library">Библиотека</a><a data-v="settings">Настройки</a></nav>
+  <span class="ver" id="ver"></span>
+  <nav><a data-v="home">Главная</a><a data-v="library">Библиотека</a><a data-v="settings">Настройки</a><a data-v="about">Что работает</a></nav>
   <span class="muted dl" style="font-size:13px" id="used"></span>
 </header>
 <main id="view"></main>
@@ -30,6 +31,7 @@
 <script>
 const $ = id => document.getElementById(id);
 $('logo').innerHTML = ic('monitor-check', 26) + '<span>Emulate Everything</span>';
+$('ver').textContent = 'бета ' + APP_VERSION;
 let games = [], filter = 'Все', query = '', sort = 'recent';
 
 async function refresh() {
@@ -38,12 +40,12 @@ async function refresh() {
   $('used').textContent = games.length ? 'Занято ' + fmtSize(total) : '';
   render();
 }
-function view() { return /^#(game|launch)\//.test(location.hash) ? 'game' : location.hash === '#library' ? 'library' : location.hash === '#settings' ? 'settings' : 'home'; }
+function view() { return /^#(game|launch)\//.test(location.hash) ? 'game' : location.hash === '#library' ? 'library' : location.hash === '#settings' ? 'settings' : location.hash === '#about' ? 'about' : 'home'; }
 function render() {
   const v = view();
   document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.dataset.v === v));
   document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.dataset.v === (v === 'game' ? 'library' : v)));
-  v === 'settings' ? renderSettings() : v === 'game' ? renderGame(decodeURIComponent(location.hash.replace(/^#(game|launch)\//, ''))) : v === 'library' ? renderLibrary() : renderHome();
+  v === 'about' ? renderAbout() : v === 'settings' ? renderSettings() : v === 'game' ? renderGame(decodeURIComponent(location.hash.replace(/^#(game|launch)\//, ''))) : v === 'library' ? renderLibrary() : renderHome();
 }
 const coverURLs = {};
 function coverURL(g) { if (!coverSize(g)) return null; const k = g.id + g.coverAt; return coverURLs[k] || (coverURLs[k] = LIB.coverURL(g)); }
@@ -69,6 +71,7 @@ function renderHome() {
       <div><div class="num">1</div><b>Бросьте файл</b><span class="muted" style="font-size:13px">Ром, образ диска или архив zip, RAR, 7z.</span></div>
       <div><div class="num">2</div><b>Мы узнаём систему</b><span class="muted" style="font-size:13px">Сами, по&nbsp;содержимому файла.</span></div>
       <div><div class="num">3</div><b>Пользуйтесь</b><span class="muted" style="font-size:13px">Клавиатура, геймпад или экранные кнопки.</span></div></div>
+    <p class="muted" style="font-size:14px;margin:0"><a class="lnk" href="#about">Что работает, а&nbsp;что пока нет&nbsp;→</a></p>
     ${LIB.isApp ? '' : '<div class="note"><span style="flex:1;font-weight:500;font-size:14px">Файлы для Windows, PlayStation&nbsp;2 и&nbsp;PSP будут запускаться в&nbsp;приложении для Mac и&nbsp;Windows.</span><button class="btn" disabled style="opacity:.5">Приложение скоро</button></div>'}
   </div>`;
 }
@@ -85,7 +88,7 @@ function renderLibrary() {
   const total = games.reduce((a, g) => a + itemSize(g), 0);
   $('view').innerHTML = `<div class="lib">
     <aside class="side"><p class="label" style="padding:0 12px">Системы</p>
-      ${[['Все', games.length], ...Object.entries(counts).sort()].map(([s, n]) => `<a data-f="${s}" class="${s === filter ? 'on' : ''}">${s}<span>${n}</span></a>`).join('')}</aside>
+      ${[['Все', games.length], ...Object.entries(counts).sort()].map(([s, n]) => `<a data-f="${s}" class="${s === filter ? 'on' : ''}"><i class="sic">${s === 'Все' ? ic('library', 18, 1) : sysIc(s)}</i><em>${s}</em><span>${n}</span></a>`).join('')}</aside>
     <section class="main">
       <div class="drop libdrop">${ic('file-up', 32, 1.5)}<b>Перетащите файл сюда</b>
         <button class="btn pri" data-pick>${ic('upload', 18)}Добавить файл</button></div>
@@ -164,6 +167,37 @@ function bindCard(g) {
 function notePanel(label, icon, text) {
   return `<div class="kpanel"><div class="khead"><p class="label">${label}</p></div>
     <div class="kline"><div class="ktrack knote">${ic(icon, 20)}<span>${text}</span></div></div></div>`;
+}
+// «Что работает»: honest list of systems, what needs the app or the player's own BIOS, what is not supported, known limits
+function renderAbout() {
+  const row = (name, files, note, k) => `<div class="srow"><b><i class="sic">${k ? ic('sys-' + k, 18, 1) : sysIc(name)}</i>${name}</b><span class="muted">${files}</span><span>${note || ''}</span></div>`;
+  const bios = '<em class="btag">свой BIOS</em>';
+  $('view').innerHTML = `<div class="detail about">
+    <div><h1>Что работает</h1>
+      <p class="muted" style="margin:0 0 6px; font-size:14px">Версия: бета ${APP_VERSION}</p>
+      <p class="lead">Emulate Everything&nbsp;— бета-версия. Основное уже работает, но&nbsp;ошибки возможны. Здесь честно написано, что поддерживается, а&nbsp;что пока нет.</p></div>
+    <section><p class="label">Работает в&nbsp;браузере${LIB.isApp ? ' и&nbsp;в&nbsp;приложении' : ''}</p><div class="slist">
+      ${row('NES / Dendy', '.nes, .fds')}${row('Super Nintendo', '.sfc, .smc')}${row('Nintendo 64', '.n64, .z64, .v64')}
+      ${row('Game Boy / Color', '.gb, .gbc')}${row('Game Boy Advance', '.gba')}${row('Sega Mega Drive', '.md, .gen, .smd, .bin')}
+      ${row('Sega Master System', '.sms')}${row('Sega Game Gear', '.gg')}${row('Sega 32X', '.32x')}
+      ${row('Sega CD', '.cue + .bin, .chd', bios)}${row('PlayStation', '.cue + .bin, .chd, .pbp', '<span class="muted">BIOS не&nbsp;обязателен</span>')}
+      ${row('Atari 2600', '.a26')}${row('Atari 7800', '.a78')}${row('Atari Lynx', '.lnx', bios)}
+      ${row('PC Engine', '.pce')}${row('Neo Geo Pocket', '.ngp, .ngc')}${row('WonderSwan', '.ws, .wsc')}${row('ColecoVision', '.col', bios)}
+      ${row('DOS', '.exe, .com, .bat или&nbsp;архив с&nbsp;программой')}</div>
+      <p class="muted small">Любой из&nbsp;этих файлов можно положить и&nbsp;в&nbsp;архив zip, RAR или&nbsp;7z&nbsp;— он&nbsp;распакуется сам. Систему мы узнаём по&nbsp;содержимому файла, а&nbsp;не&nbsp;только по&nbsp;его окончанию.</p></section>
+    <section><p class="label">${LIB.isApp ? 'Только в&nbsp;приложении' : 'Только в&nbsp;приложении для&nbsp;Mac (скоро)'}</p><div class="slist">
+      ${row('PSP', '.iso, .cso, .pbp')}${row('PlayStation 2', 'образ диска .iso, .chd', bios)}
+      ${row('Программы и&nbsp;игры для&nbsp;Windows', '.exe, установщики, архивы', '<span class="muted">через Wine, DirectX до&nbsp;11</span>', 'win')}
+      ${row('Программы для&nbsp;Mac', '.app в&nbsp;архиве zip', '', 'mac')}</div></section>
+    <section><p class="label">Не&nbsp;поддерживается</p>
+      <p class="small">Nintendo начиная с&nbsp;GameCube, Wii и&nbsp;DS, а&nbsp;также PlayStation&nbsp;3, 4 и&nbsp;5. Чтобы их запускать, нужно обходить защиту, а&nbsp;этого мы не&nbsp;делаем.</p></section>
+    <section><p class="label">Известные ограничения</p><ul class="small lim">
+      <li><b>Safari на&nbsp;iPhone и&nbsp;Mac</b> может сам стереть библиотеку сайта, если на&nbsp;него долго не&nbsp;заходить (около недели).</li>
+      <li><b>Геймпад</b> пока проверен не&nbsp;на&nbsp;всех моделях. Клавиатура и&nbsp;экранные кнопки работают.</li>
+      <li><b>Игры с&nbsp;защитой диска</b> (SafeDisc, StarForce и&nbsp;похожие) из&nbsp;копии не&nbsp;запустятся. Защиту мы не&nbsp;обходим.</li>
+      <li><b>Приложение</b> пока только для&nbsp;Mac с&nbsp;процессором Apple. Старые 32-битные игры Windows на&nbsp;OpenGL в&nbsp;нём иногда подтормаживают.</li></ul></section>
+    <section class="note legal"><span>Файлы не&nbsp;покидают ваше устройство. Мы не&nbsp;распространяем игры и&nbsp;BIOS и&nbsp;не&nbsp;даём ссылок на&nbsp;них: используйте только свои законно полученные файлы.</span></section>
+  </div>`;
 }
 async function renderSettings() {
   let est = {}; try { est = await navigator.storage.estimate(); } catch (e) {}

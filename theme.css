@@ -2,7 +2,7 @@
    Only the look changes here; layout lives in style.css. Font: Onest (OFL), bundled — works offline. ===== */
 
 :root{--ink:#e9ecea;--g3:#959d9a;--g2:rgba(255,255,255,.1);--g1:rgba(255,255,255,.05);--acc:#e2a58b;--red:#f0a497;
-  --bg:#121314;--panel:rgba(255,255,255,.035);--line:rgba(255,255,255,.08);--line2:rgba(255,255,255,.16);--white:#f1f2ef;--onw:#151617;--cu:#e2a58b;--cu2:#ecb39b;--oncu:#1b1412;
+  --bg:#121314;--panel:rgba(255,255,255,.035);--line:rgba(255,255,255,.08);--line2:rgba(255,255,255,.16);--white:#f1f2ef;--onw:#151617;--cu:#e2a58b;--cu2:#ecb39b;--oncu:#1b1412;--cu-deep:#a0563a;
   color-scheme:dark}
 body{font-family:Onest,system-ui,sans-serif;background:var(--bg);color:var(--ink)}
 /* glows: teal from the top, warm copper from the bottom right; fine grain over everything */
@@ -155,3 +155,15 @@ dialog h2{font-weight:400}
 .exes .tag{display:inline-block;font-size:11px;letter-spacing:.02em;padding:1px 8px;border-radius:999px;margin-left:8px;vertical-align:1px;background:rgba(255,255,255,.08);color:var(--g3)}
 .exes .choice.rec .tag{background:var(--cu);color:var(--oncu)}
 .exes .why{color:var(--g3);font-size:12px}
+
+.about h1{font-weight:300}
+.slist,.srow{border-color:var(--line)!important;border-width:1px}
+.srow b{font-weight:500}
+.btag{border-width:1px;border-color:var(--cu);color:var(--cu)}
+
+/* System icons: copper; the selected system (white pill) gets the deep copper */
+.sic{color:var(--cu)}
+.side a.on .sic{color:var(--cu-deep)}
+
+/* 4 menu items on a phone: a bit tighter, and the row scrolls sideways if it still does not fit */
+@media (max-width:760px){ nav{min-width:0;overflow-x:auto;scrollbar-width:none} nav::-webkit-scrollbar{display:none} nav a{padding:0 9px;font-size:13px;white-space:nowrap} }

@@ -1,6 +1,8 @@
 // Library: in the browser games live in IndexedDB; in the desktop app (Tauri)
 // they are ordinary files in Documents/Emulate Everything (Файлы, Обложки, Сохранения).
 const IS_APP = !!(window.__TAURI__ && window.__TAURI__.core);
+// The one place for the version shown to people (header, «Что работает», problem reports). Keep in step with desktop/src-tauri/tauri.conf.json
+const APP_VERSION = '0.1';
 
 const EXT_SYS = { nes:'NES', sfc:'SNES', smc:'SNES', n64:'Nintendo 64', z64:'Nintendo 64', v64:'Nintendo 64', gb:'Game Boy', gbc:'Game Boy Color', gba:'GBA',
   md:'Mega Drive', gen:'Mega Drive', smd:'Mega Drive', sms:'Master System', gg:'Game Gear', '32x':'32X', a26:'Atari 2600', exe:'DOS', com:'DOS', cso:'PSP', pbp:'PSP' };
