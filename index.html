@@ -16,6 +16,7 @@
 <link rel="stylesheet" href="palette.css">
 <link rel="stylesheet" href="fonts.css">
 <link rel="stylesheet" href="theme.css">
+<link rel="stylesheet" href="ui.css">
 <script src="icons.js"></script>
 <script src="library.js"></script>
 </head>
@@ -230,7 +231,7 @@ function pollPad() {
     const p = [...(navigator.getGamepads ? navigator.getGamepads() : [])].find(Boolean);
     if (p) { $('gpName').textContent = p.id.replace(/\(.*?\)/g, '').trim() || 'Геймпад'; const pressed = p.buttons.findIndex(b => b.pressed);
       $('gpHint').textContent = pressed >= 0 ? 'Нажата кнопка №' + pressed : 'Нажмите любую кнопку, чтобы проверить';
-      $('gpOk').innerHTML = '<b style="color:#7fcfb9;font-size:13px">✓ работает</b>'; $('gp').classList.add('ok'); }
+      $('gpOk').innerHTML = '<b style="color:var(--success);font-size:13px">✓ работает</b>'; $('gp').classList.add('ok'); }
     padTimer = requestAnimationFrame(step); };
   step();
 }
@@ -527,7 +528,7 @@ function pickExe(g, list, title, text) {
       <div class="exes">${top.map(row).join('')}
         ${fold ? `<button class="altlink" id="dMore" style="align-self:flex-start;margin:4px 0">Показать остальные (${rest.length})&nbsp;— служебные, обычно не&nbsp;нужны</button><div id="dRest" style="display:contents">` : ''}
         ${rest.map((x, j) => row(x, top.length + j)).join('')}${fold ? '</div>' : ''}</div>
-      <div class="row"><button class="btn" style="min-height:48px;flex:1" id="dNo">Отмена</button></div>`;
+      <div class="row"><button class="btn" style="flex:1" id="dNo">Отмена</button></div>`;
     d.querySelectorAll('[data-i]').forEach(b => b.onclick = () => { d.close(); ok(all[+b.dataset.i]); });
     if ($('dMore')) { $('dRest').querySelectorAll('.choice').forEach(b => b.style.display = 'none');
       $('dMore').onclick = () => { $('dRest').querySelectorAll('.choice').forEach(b => b.style.display = ''); $('dMore').remove(); }; }
@@ -538,7 +539,7 @@ function pickExe(g, list, title, text) {
 function askDlg(title, text, yes, no) {
   return new Promise(ok => {
     const d = $('dlg');
-    d.innerHTML = `<h2>${title}</h2><p class="muted" style="margin:0">${text}</p><div class="row"><button class="btn pri" style="flex:1;min-height:48px" id="dYes">${yes}</button><button class="btn" style="min-height:48px" id="dNo">${no}</button></div>`;
+    d.innerHTML = `<h2>${title}</h2><p class="muted" style="margin:0">${text}</p><div class="row"><button class="btn pri" style="flex:1" id="dYes">${yes}</button><button class="btn" id="dNo">${no}</button></div>`;
     $('dYes').onclick = () => { d.close(); ok(true); }; $('dNo').onclick = () => { d.close(); ok(false); }; d.showModal();
   });
 }
@@ -778,23 +779,23 @@ function toast(t, ms = 5000) { let d = $('toast'); if (!d) { d = document.create
   d.innerHTML = t; d.classList.add('on'); clearTimeout(d.tm); d.tm = setTimeout(() => d.classList.remove('on'), ms); }
 function confirmDlg(title, text, ok, fn) {
   const d = $('dlg');
-  d.innerHTML = `<h2>${title}</h2><p class="muted" style="margin:0">${text}</p><div class="row"><button class="btn danger" style="flex:1;min-height:48px;font-size:16px" id="dOk">${ic('trash-2', 18)}${ok}</button><button class="btn" style="min-height:48px" id="dNo">Отмена</button></div>`;
+  d.innerHTML = `<h2>${title}</h2><p class="muted" style="margin:0">${text}</p><div class="row"><button class="btn danger" style="flex:1" id="dOk">${ic('trash-2', 18)}${ok}</button><button class="btn" id="dNo">Отмена</button></div>`;
   $('dOk').onclick = async () => { d.close(); await fn(); }; $('dNo').onclick = () => d.close(); d.showModal();
 }
 const NOT_GAME = /^(png|jpe?g|gif|webp|heic|bmp|tiff?|svg|mp4|mov|m4v|webm|avi|mkv|mp3|wav|m4a|aac|flac|ogg|pdf|txt|md|rtf|docx?|xlsx?|pptx?|key|pages|numbers|html?|dmg|pkg)$/i;
 function infoDialog(title, text) {
   const d = $('dlg');
-  d.innerHTML = `<h2>${title}</h2><p class="muted" style="margin:0">${text}</p><div class="row"><button class="btn pri" style="flex:1;min-height:48px" id="dNo">Понятно</button></div>`;
+  d.innerHTML = `<h2>${title}</h2><p class="muted" style="margin:0">${text}</p><div class="row"><button class="btn pri" style="flex:1" id="dNo">Понятно</button></div>`;
   $('dNo').onclick = () => d.close(); d.showModal();
 }
 function heavyDialog(f, h) {
   const d = $('dlg');
   const what = h.sys === 'PSP' ? 'файл для&nbsp;PSP' : h.sys === 'PS2 или PSP' ? 'файл для&nbsp;PS2 или&nbsp;PSP' : 'большой образ диска';
-  d.innerHTML = `<p class="muted" style="margin:0 0 6px;color:#7fcfb9;font-weight:700">Узнали: ${what}</p>
+  d.innerHTML = `<p class="muted" style="margin:0 0 6px;color:var(--success);font-weight:500">Узнали: ${what}</p>
     <h2 style="overflow-wrap:anywhere">${cleanTitle(f.name)}</h2><p class="muted" style="margin:0 0 14px">${fmtSize(f.size)}</p>
     <div class="note" style="flex-direction:column;align-items:flex-start;gap:6px"><b>Этот файл запускается в&nbsp;приложении</b>
     <span class="muted" style="font-size:14px">${h.sys === 'PSP' ? 'PSP' : 'PS2 и&nbsp;PSP'} слишком тяжёлые для браузера. В&nbsp;бесплатном приложении Emulate Everything для&nbsp;Mac и&nbsp;Windows этот же файл откроется как есть${h.archive ? '&nbsp;— даже в&nbsp;архиве' : ''}.</span></div>
-    <div class="row"><button class="btn pri" style="flex:1;min-height:48px;opacity:.55" disabled>Приложение скоро</button><button class="btn" style="min-height:48px" id="dNo">Понятно</button></div>
+    <div class="row"><button class="btn pri" style="flex:1;opacity:.55" disabled>Приложение скоро</button><button class="btn" id="dNo">Понятно</button></div>
     <p class="muted" style="font-size:12px;margin:12px 0 0">В&nbsp;браузере такой файл не&nbsp;сохраняем, чтобы не&nbsp;занимать память впустую.</p>`;
   $('dNo').onclick = () => d.close(); d.showModal();
 }

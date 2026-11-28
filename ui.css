@@ -1,0 +1,22 @@
+/* ===== Emulate Everything — shared components from the design system, the same on every screen
+   (index, player, core-player, overlay). Loaded last. Sizes and radii are tokens: change them here. ===== */
+:root{
+  --control-sm:34px;--control-md:44px;--control-lg:52px;   /* button heights: compact panels / everywhere / «Запустить» */
+  --radius-sm:8px;--radius-md:14px;--radius-lg:20px;--radius-xl:28px;--radius-pill:999px;
+}
+
+/* Key: one look for the file screen, the PSP/PS2 strip and the fullscreen strip */
+kbd,#fStrip kbd,#strip kbd{display:inline-flex;align-items:center;justify-content:center;min-width:24px;height:24px;padding:0 7px;box-sizing:border-box;
+  border-radius:var(--radius-sm);border:1px solid var(--line-strong);background:var(--fill);color:var(--ink);font:500 12px/1 Onest,system-ui,sans-serif}
+
+/* Hints strip over a game: one capsule (PSP/PS2, fullscreen browser consoles, the old overlay window) */
+#strip,#fStrip{gap:14px;padding:10px 20px;border-radius:var(--radius-pill);background:color-mix(in srgb,var(--bg) 72%,transparent);
+  border:1px solid var(--line);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);color:var(--ink);font:400 13px Onest,system-ui,sans-serif}
+#strip .it,#fStrip .it{gap:6px}
+#strip .it span,#fStrip .it span{color:var(--ink-soft)}
+#strip .hint,#fStrip .hint{color:var(--muted);font-size:13px}
+
+/* Keyboard focus: the same copper ring on everything you can reach with Tab */
+:where(a[href],button,select,input,textarea,summary,label.btn,[tabindex]:not([tabindex="-1"])):focus-visible{outline:2px solid var(--copper);outline-offset:2px}
+.search:focus-within{outline:2px solid var(--copper);outline-offset:2px}
+.search input:focus-visible{outline:0}

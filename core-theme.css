@@ -1,14 +1,13 @@
 /* Dark theme for the built-in engine screen (core-player.html): pause menu, hints strip, messages */
 body{font-family:Onest,system-ui,sans-serif}
-kbd{font:500 11px Onest,system-ui,sans-serif;border:1px solid rgba(255,255,255,.4);border-radius:6px;background:var(--fill)}
-#strip{border-radius:999px;background:color-mix(in srgb,var(--bg) 72%,transparent);border:1px solid var(--line)}
 #pause{background:radial-gradient(40% 40% at 50% 0%,color-mix(in srgb,var(--glow-teal) 25%,transparent),color-mix(in srgb,var(--glow-teal) 0%,transparent) 70%),var(--scrim)}
-.box{background:color-mix(in srgb,var(--surface) 92%,transparent);color:var(--ink);border:1px solid var(--line);border-radius:24px;box-shadow:var(--shadow-overlay)}
+.box{background:color-mix(in srgb,var(--surface) 92%,transparent);color:var(--ink);border:1px solid var(--line);border-radius:28px;box-shadow:var(--shadow-overlay)}
 .box h2{font-weight:300;font-size:28px;text-align:center}
 .box .muted{color:var(--muted);text-align:center}
-.btn{border-radius:999px;background:var(--fill);color:var(--ink);border:1px solid var(--line-strong);font-weight:500}
+.btn{min-height:var(--control-md);font-size:14px;border-radius:999px;background:var(--fill);color:var(--ink);border:1px solid var(--line-strong);font-weight:500}
 .btn:hover{filter:none;background:var(--fill-hover)}
-.btn:focus-visible{outline:2px solid var(--copper)}
+.btn:focus-visible{outline:2px solid var(--copper);outline-offset:2px}
 .btn.pri{background:var(--copper);color:var(--on-copper);border-color:var(--copper)}
 .btn.pri:hover{background:var(--copper-hover)}
-#msg .btn{background:var(--fill);color:var(--ink);border-color:rgba(255,255,255,.3)}
+#msg .btn{background:var(--fill);color:var(--ink);border-color:var(--line-strong)}
+#msg h2{font-weight:400}

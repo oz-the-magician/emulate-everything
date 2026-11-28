@@ -20,7 +20,7 @@
   .muted{color:#777;font-size:14px}
   #drop{margin-top:20px;border:2px dashed #999;border-radius:14px;padding:48px 16px;text-align:center;background:#fafafa}
   #drop.over{background:#eef}
-  button,label.btn{font:inherit;font-size:16px;font-weight:600;padding:12px 20px;min-height:44px;border-radius:10px;border:1.5px solid #1f1f1f;background:#1f1f1f;color:#fff;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;line-height:1.2}
+  button,label.btn{font:inherit;font-size:16px;font-weight:500;padding:12px 20px;min-height:44px;border-radius:10px;border:1.5px solid #1f1f1f;background:#1f1f1f;color:#fff;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;line-height:1.2}
   button.sec{background:#fff;color:#1f1f1f}
   #card{display:none;margin-top:20px;border:1.5px solid #ddd;border-radius:14px;padding:20px}
   #card h2{margin:4px 0 8px;font-size:26px}
@@ -38,9 +38,9 @@
   #game{width:100%;height:100%}
   #gHint{font-size:13px;color:#6f6f6f;text-align:center}
   .pb{display:flex;flex-direction:column;align-items:center;gap:4px;user-select:none;-webkit-user-select:none;touch-action:none}
-  .pb .k{width:56px;height:56px;border-radius:50%;border:2px solid #9a9a9a;background:#fff;color:#1f1f1f;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:16px;box-sizing:border-box;cursor:pointer}
+  .pb .k{width:56px;height:56px;border-radius:50%;border:2px solid #9a9a9a;background:#fff;color:#1f1f1f;display:flex;align-items:center;justify-content:center;font-weight:500;font-size:16px;box-sizing:border-box;cursor:pointer}
   .pb.pill .k{width:auto;min-width:72px;height:26px;border-radius:13px;padding:0 10px;font-size:11px}
-  .pb .cap{font-size:11px;color:#6f6f6f;font-weight:600;min-height:13px}
+  .pb .cap{font-size:11px;color:#6f6f6f;font-weight:500;min-height:13px}
   .pb.on .k{background:#2f6fde;border-color:#2f6fde;color:#fff}
   .dp{display:grid;grid-template-columns:repeat(3,48px);grid-template-rows:repeat(3,48px)}
   .dp .pb .k{width:48px;height:48px;border-radius:6px;background:#4a4a4a;border-color:#4a4a4a;color:#fff;font-size:13px}
@@ -74,8 +74,8 @@
   body.lib #card h2{font-size:24px}
   body.lib #play{background:#2f6fde;border-color:#2f6fde;flex:1;min-height:48px}
   body.lib .note{background:#f2f2f2;border-radius:10px;padding:14px!important}
-  .cancel{font-size:14px;font-weight:600;color:#6f6f6f}
-  .choice{display:flex;align-items:center;gap:14px;padding:12px 14px;border:1.5px solid #d9d9d9;border-radius:10px;background:#fff;color:#1f1f1f;cursor:pointer;text-align:left;width:100%;font-weight:600;justify-content:flex-start}
+  .cancel{font-size:14px;font-weight:500;color:#6f6f6f}
+  .choice{display:flex;align-items:center;gap:14px;padding:12px 14px;border:1.5px solid #d9d9d9;border-radius:10px;background:#fff;color:#1f1f1f;cursor:pointer;text-align:left;width:100%;font-weight:500;justify-content:flex-start}
   .choice small{display:block;font-weight:400;color:#6f6f6f;font-size:12px}
   .choice:hover{border-color:#1f1f1f}
   #dbg{display:none}
@@ -119,7 +119,7 @@
   #fStrip.off{opacity:0}
   #fStrip .it{display:flex;gap:6px;align-items:center;white-space:nowrap}
   #fStrip .it span,#fStrip .hint{color:rgba(255,255,255,.7);white-space:nowrap}
-  #fStrip kbd{font:600 12px Onest,Inter,system-ui,sans-serif;min-width:22px;height:22px;padding:0 6px;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;border-radius:6px;background:rgba(255,255,255,.14);color:#fff}
+  #fStrip kbd{font:500 12px Onest,Inter,system-ui,sans-serif;min-width:22px;height:22px;padding:0 6px;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;border-radius:6px;background:rgba(255,255,255,.14);color:#fff}
   @media (pointer:coarse){ #aFull{display:none!important} }
   .tapStart{position:absolute;inset:0;z-index:50;pointer-events:none;background:rgba(15,15,15,.92);display:flex;align-items:center;justify-content:center;color:#fff;text-align:center}
   .tapStart div{display:flex;flex-direction:column;align-items:center;gap:12px}
@@ -128,6 +128,7 @@
 <link rel="stylesheet" href="palette.css">
 <link rel="stylesheet" href="fonts.css">
 <link rel="stylesheet" href="player-theme.css">
+<link rel="stylesheet" href="ui.css">
 </head>
 <body>
 <div class="wrap" id="ui">
@@ -135,7 +136,7 @@
   <div class="muted">Файл не покидает устройство. Проверяем: распознавание и запуск.</div>
 
   <div id="drop">
-    <p style="font-size:18px;font-weight:600;margin:0 0 12px">Перетащите сюда ром, программу DOS или zip с&nbsp;программой DOS</p>
+    <p style="font-size:18px;font-weight:500;margin:0 0 12px">Перетащите сюда ром, программу DOS или zip с&nbsp;программой DOS</p>
     <label class="btn">Выбрать файл<input id="pick" type="file" hidden></label>
   </div>
 
@@ -154,7 +155,7 @@
   <div id="log"></div>
 </div>
 <div id="stage">
-  <div id="gTop"><button id="gMenu" class="sec ib" type="button" title="В библиотеку" onclick="location.href='index.html#library'"><i data-ic="arrow-left"></i><span>В библиотеку</span></button><div class="ttl"><div id="gTitle" style="font-weight:700"></div><div id="gSys" class="muted" style="font-size:12px"></div></div><div id="gAct" class="row" style="display:none;gap:8px"><button class="sec ib" type="button" id="aPause" title="Пауза"><i data-ic="pause"></i><span>Пауза</span></button><button class="sec ib" type="button" id="aSave" title="Сохранить"><i data-ic="save"></i><span>Сохранить</span></button><button class="sec ib" type="button" id="aLoad" title="Загрузить"><i data-ic="history"></i><span>Загрузить</span></button></div><button class="sec ib" type="button" id="aFull" title="На весь экран (двойной щелчок по картинке)"><i data-ic="maximize"></i><span>На весь экран</span></button><div id="svc" class="row"></div><button type="button" class="dbgBtn" onclick="document.body.classList.toggle('dbg')">Журнал</button></div>
+  <div id="gTop"><button id="gMenu" class="sec ib" type="button" title="В библиотеку" onclick="location.href='index.html#library'"><i data-ic="arrow-left"></i><span>В библиотеку</span></button><div class="ttl"><div id="gTitle" style="font-weight:500"></div><div id="gSys" class="muted" style="font-size:12px"></div></div><div id="gAct" class="row" style="display:none;gap:8px"><button class="sec ib" type="button" id="aPause" title="Пауза"><i data-ic="pause"></i><span>Пауза</span></button><button class="sec ib" type="button" id="aSave" title="Сохранить"><i data-ic="save"></i><span>Сохранить</span></button><button class="sec ib" type="button" id="aLoad" title="Загрузить"><i data-ic="history"></i><span>Загрузить</span></button></div><button class="sec ib" type="button" id="aFull" title="На весь экран (двойной щелчок по картинке)"><i data-ic="maximize"></i><span>На весь экран</span></button><div id="svc" class="row"></div><button type="button" class="dbgBtn" onclick="document.body.classList.toggle('dbg')">Журнал</button></div>
   <div id="playArea"><div id="padL" class="side"></div><div id="center"><div id="gameBox"><div id="game"></div></div><div id="gHint"></div></div><div id="padR" class="side"></div></div>
   <div id="fStrip" class="off"></div>
 </div>
@@ -404,7 +405,7 @@ function finalize(blob, name, bytes, res) {
     LIB.patch(LIB_ID, { sys: 'Windows' }).then(() => location.replace('index.html#launch/' + encodeURIComponent(LIB_ID))); return;
   }
   if (picked.sys && SYSTEMS[picked.sys].engine==='none') { $('play').style.display='none';
-    $('facts').insertAdjacentHTML('afterend', '<div class="note" style="font-size:16px;margin:4px 0 12px;padding:16px;border-radius:10px;background:#f2f2f2"><b style="font-size:20px">Это файл для&nbsp;Windows</b><p style="margin:8px 0 12px">В&nbsp;браузере Windows-программы работают медленно и&nbsp;ненадёжно. Он&nbsp;запустится в&nbsp;бесплатном приложении для&nbsp;Mac и&nbsp;Windows&nbsp;— оно скоро появится. Файл останется в&nbsp;библиотеке и&nbsp;будет ждать.</p><a href="index.html#library" style="font-weight:600">← Назад в&nbsp;библиотеку</a></div>'); }
+    $('facts').insertAdjacentHTML('afterend', '<div class="note" style="font-size:16px;margin:4px 0 12px;padding:16px;border-radius:10px;background:#f2f2f2"><b style="font-size:20px">Это файл для&nbsp;Windows</b><p style="margin:8px 0 12px">В&nbsp;браузере Windows-программы работают медленно и&nbsp;ненадёжно. Он&nbsp;запустится в&nbsp;бесплатном приложении для&nbsp;Mac и&nbsp;Windows&nbsp;— оно скоро появится. Файл останется в&nbsp;библиотеке и&nbsp;будет ждать.</p><a href="index.html#library" style="font-weight:500">← Назад в&nbsp;библиотеку</a></div>'); }
   if (res && /по расширению/.test(res.how) && ['chd','cue','iso','bin'].includes(ext(name))) {
     picked.sys = null; $('play').style.display='none'; $('otherLink').style.display='none';
     $('sysline').textContent = 'Это образ диска — для какой приставки?';

@@ -31,7 +31,8 @@
   /* shadows */
   --shadow-raise:0 12px 30px rgba(0,0,0,.45);
   --shadow-overlay:0 20px 60px rgba(0,0,0,.6);
-  /* not yet in the design system — to be added there in step 3 */
+  --line-dash:rgba(255,255,255,.22); /* dashed borders: drop zone, empty library */
+  --on-white-muted:#5b5f5d;           /* secondary text on a white pill (file count of the selected system) */
   --scrim:rgba(8,9,10,.6);            /* dims the screen behind a dialog */
   color-scheme:dark;
 

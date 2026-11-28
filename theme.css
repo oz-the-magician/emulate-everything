@@ -21,18 +21,20 @@ nav a:hover:not(.on){color:var(--white);background:var(--fill)}
 .bar .dl:empty{display:none}
 
 /* buttons: pills; copper main, glass secondary, soft red danger */
-.btn{border-radius:999px;background:var(--fill);color:var(--ink);border:1px solid var(--line2);font-weight:500}
+.btn{min-height:var(--control-md);font-size:14px;border-radius:999px;background:var(--fill);color:var(--ink);border:1px solid var(--line2);font-weight:500}
+.btn:disabled{opacity:.45}
 .btn:hover:not(:disabled){filter:none;background:var(--fill-hover)}
 .btn.pri{background:var(--cu);color:var(--oncu);border-color:var(--cu)}
 .btn.pri:hover:not(:disabled){background:var(--cu2)}
 .btn.dsec{background:transparent;color:var(--red);border-color:color-mix(in srgb,var(--danger) 35%,transparent)}
 .btn.dsec:hover:not(:disabled){background:color-mix(in srgb,var(--danger) 8%,transparent)}
 .btn.danger{background:var(--red);color:var(--oncu);border-color:var(--red)}
-.btn:focus-visible,.card:focus-visible{outline:2px solid var(--cu)}
+.btn:focus-visible,.card:focus-visible{outline:2px solid var(--cu);outline-offset:2px}
 .altlink{color:var(--ink-soft)}
 .altlink:hover{color:var(--white)}
 .chk input{accent-color:var(--cu)}
 
+/* select arrow: an SVG in a data-URI can't read a variable — its stroke %23e9ecea is --ink, keep them equal */
 /* type */
 h1{font-weight:300;letter-spacing:-.025em}
 .dinfo h1,.launch .dinfo h1{font-weight:300}
@@ -41,35 +43,35 @@ h1{font-weight:300;letter-spacing:-.025em}
 b{font-weight:500}
 
 /* home */
-.drop{background:var(--panel);border:1px dashed rgba(255,255,255,.22);border-radius:28px;color:var(--g3)}
+.drop{background:var(--panel);border:1px dashed var(--line-dash);border-radius:28px;color:var(--g3)}
 .drop b{font-weight:300;font-size:26px}
 body.over .drop{border-color:var(--cu);background:color-mix(in srgb,var(--copper) 6%,transparent)}
 .drop.libdrop b{font-size:20px}
 .chips span{font-weight:400;font-size:14px;padding:7px 15px;border-radius:999px;background:var(--panel);border:1px solid var(--line);color:var(--ink-soft)}
-.num{background:transparent;border:1px solid rgba(255,255,255,.22);color:var(--ink);font-weight:300;width:40px;height:40px}
-.note{background:var(--panel);border:1px solid var(--line);border-radius:18px}
+.num{background:transparent;border:1px solid var(--line-dash);color:var(--ink);font-weight:300;width:40px;height:40px}
+.note{background:var(--panel);border:1px solid var(--line);border-radius:20px}
 
 /* library */
 .side{border-right:1px solid var(--line)}
 .side a{border:0;border-radius:999px;font-weight:400}
 .side a:hover:not(.on){background:var(--fill)}
 .side a.on{background:var(--white);color:var(--onw);font-weight:500}
-.side a.on span{color:#5b5f5d}
+.side a.on span{color:var(--on-white-muted)}
 .search{height:44px;border:1px solid var(--line-strong);background:var(--fill);border-radius:999px}
 select{height:44px;border:1px solid var(--line-strong);border-radius:999px;color:var(--ink);
   background:var(--fill) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='%23e9ecea' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 14px center}
 select option{background:var(--surface);color:var(--ink)}
 .foot{background:color-mix(in srgb,var(--bg) 70%,transparent);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-top:1px solid var(--line)}
-.empty{background:transparent;border:1px dashed rgba(255,255,255,.2);border-radius:28px}
+.empty{background:transparent;border:1px dashed var(--line-dash);border-radius:28px}
 .empty .ico{background:var(--fill);border-radius:50%}
 
 /* covers without a picture: dark tiles with a teal glow and a warm glow; three variants so a row doesn't repeat */
-.cover{border-radius:18px;border:1px solid var(--line);background-color:var(--surface);
+.cover{border-radius:20px;border:1px solid var(--line);background-color:var(--surface);
   background-image:radial-gradient(120% 90% at 25% 10%,color-mix(in srgb,var(--glow-teal) 42%,transparent),color-mix(in srgb,var(--glow-teal) 0%,transparent) 60%),radial-gradient(90% 80% at 90% 100%,color-mix(in srgb,var(--glow-copper) 32%,transparent),color-mix(in srgb,var(--glow-copper) 0%,transparent) 60%)}
 .card:nth-child(3n+2) .cover{background-image:radial-gradient(110% 90% at 80% 0%,color-mix(in srgb,var(--glow-teal) 38%,transparent),color-mix(in srgb,var(--glow-teal) 0%,transparent) 60%),radial-gradient(90% 80% at 0% 100%,color-mix(in srgb,var(--glow-copper) 30%,transparent),color-mix(in srgb,var(--glow-copper) 0%,transparent) 60%)}
-.card:nth-child(3n) .cover{background-image:radial-gradient(120% 100% at 50% 120%,rgba(200,130,98,.36),rgba(200,130,98,0) 60%),radial-gradient(80% 70% at 50% 0%,color-mix(in srgb,var(--glow-teal) 22%,transparent),color-mix(in srgb,var(--glow-teal) 0%,transparent) 60%)}
+.card:nth-child(3n) .cover{background-image:radial-gradient(120% 100% at 50% 120%,color-mix(in srgb,var(--glow-copper) 50%,transparent),color-mix(in srgb,var(--glow-copper) 0%,transparent) 60%),radial-gradient(80% 70% at 50% 0%,color-mix(in srgb,var(--glow-teal) 22%,transparent),color-mix(in srgb,var(--glow-teal) 0%,transparent) 60%)}
 .cover em{font-weight:400;color:var(--ink);background:color-mix(in srgb,var(--bg) 55%,transparent);border:1px solid var(--line-strong);border-radius:999px;padding:3px 10px;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
-.cover .pl{background:color-mix(in srgb,var(--bg) 35%,transparent);border-radius:18px}
+.cover .pl{background:color-mix(in srgb,var(--bg) 35%,transparent);border-radius:20px}
 .cover .del{background:color-mix(in srgb,var(--bg) 75%,transparent);border:1px solid var(--line-strong);border-radius:999px}
 .card:hover .cover{box-shadow:var(--shadow-raise)}
 .card b{font-weight:400;font-size:15px}
@@ -86,30 +88,30 @@ hr{background:var(--line)}
 .seg button{border-radius:999px;color:var(--ink-soft)}
 .seg button:hover{color:var(--white)}
 .seg button.on{background:var(--white);color:var(--onw);font-weight:500;box-shadow:none}
-kbd{font:500 13px Onest,system-ui,sans-serif;color:var(--ink);background:var(--fill);border:1px solid var(--line-strong);border-radius:8px}
-.kb:hover kbd{outline:1px solid rgba(255,255,255,.45)}
+.kb:hover kbd{outline:1px solid var(--muted)}
 .kb.mine kbd{background:color-mix(in srgb,var(--copper) 18%,transparent);border-color:color-mix(in srgb,var(--copper) 55%,transparent)}
 .kb.wait kbd{outline:2px solid var(--cu);background:color-mix(in srgb,var(--copper) 18%,transparent)}
 .kline{background:var(--panel);border:1px solid var(--line);border-radius:20px}
 .kt{background:var(--fill);border-radius:14px}
 .kt i{font-weight:400}
 .kt.big i{font-weight:400;color:var(--ink)}
-.karr{background:var(--fill);color:var(--ink);border-radius:12px}
+.karr{background:var(--fill);color:var(--ink);border-radius:14px}
 .karr:hover:not(:disabled){background:var(--fill-hover)}
 .exes .choice{background:var(--fill);border:1px solid var(--line);color:var(--ink);border-radius:14px}
 .exes .choice:hover{border-color:var(--cu)}
 
 /* settings */
-.gp{background:var(--panel);border:1px solid var(--line);border-radius:18px}
+.gp{background:var(--panel);border:1px solid var(--line);border-radius:20px}
 .gp>svg{background:var(--fill);border-radius:50%}
-.meter{background:var(--fill-hover)}
+.meter{background:var(--fill-hover);border-radius:999px}
 .meter i{background:linear-gradient(90deg,var(--glow-teal),var(--copper))}
 
 /* dialogs, toast, install hint */
-dialog{background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:24px;box-shadow:var(--shadow-overlay)}
+dialog{background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:28px;box-shadow:var(--shadow-overlay)}
 dialog::backdrop{background:var(--scrim);backdrop-filter:blur(4px)}
 dialog h2{font-weight:400}
-#toast{background:var(--white);color:var(--onw);border-radius:999px;padding:12px 22px}
+/* one kind of notice for everything: the dark plaque (same as #addbar) */
+#toast{background:var(--surface);color:var(--ink);border:1px solid var(--line-strong);border-radius:20px;padding:14px 18px;box-shadow:var(--shadow-overlay);font-size:14px;font-weight:400}
 .a2hs{background:var(--surface);border:1px solid var(--line);border-radius:20px}
 
 /* phone: the «Занято» pill stays hidden (it is in the library footer), the menu pill gets tighter */
@@ -136,13 +138,13 @@ dialog h2{font-weight:400}
 
 /* adding a file: a plaque at the bottom while it is looked into, copied and unpacked */
 #addbar{position:fixed;left:50%;bottom:24px;transform:translate(-50%,20px);width:min(440px,calc(100vw - 32px));background:var(--surface);color:var(--ink);
-  border:1px solid var(--line-strong);border-radius:18px;padding:14px 18px;box-shadow:var(--shadow-overlay);z-index:49;opacity:0;pointer-events:none;transition:.2s}
+  border:1px solid var(--line-strong);border-radius:20px;padding:14px 18px;box-shadow:var(--shadow-overlay);z-index:49;opacity:0;pointer-events:none;transition:.2s}
 #addbar.on{opacity:1;transform:translate(-50%,0)}
 #addbar .t{display:flex;align-items:center;gap:10px;font-size:14px}
 #addbar .t b{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1}
 #addbar .t .pc{color:var(--g3);font-variant-numeric:tabular-nums}
 #addbar .s{color:var(--g3);font-size:13px;margin:4px 0 10px}
-#addbar .m{height:4px;border-radius:4px;background:var(--fill-hover);overflow:hidden}
+#addbar .m{height:4px;border-radius:999px;background:var(--fill-hover);overflow:hidden}
 #addbar .m i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--glow-teal),var(--copper));transition:width .25s}
 #addbar .m.run i{width:30%;animation:ee-slide 1.2s ease-in-out infinite}
 @keyframes ee-slide{0%{transform:translateX(-100%)}100%{transform:translateX(340%)}}
@@ -156,7 +158,7 @@ dialog h2{font-weight:400}
 .about h1{font-weight:300}
 .slist,.srow{border-color:var(--line)!important;border-width:1px}
 .srow b{font-weight:500}
-.btag{border-width:1px;border-color:var(--cu);color:var(--cu)}
+.btag{border-width:1px;border-color:var(--cu);color:var(--cu);border-radius:999px;font-weight:400}
 
 /* System icons: copper; the selected system (white pill) gets the deep copper */
 .sic{color:var(--cu)}

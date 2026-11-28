@@ -1,32 +1,40 @@
 /* Dark theme for the game screen (player.html) — same look as theme.css; layout stays in player.html */
 body{font-family:Onest,system-ui,sans-serif;background:var(--bg);color:var(--ink);color-scheme:dark}
 .muted,td:first-child,#gHint,.pb .cap,.cancel{color:var(--muted)}
-#drop{background:var(--panel);border:1px dashed rgba(255,255,255,.22);border-radius:28px}
+#drop{background:var(--panel);border:1px dashed var(--line-dash);border-radius:28px}
 #drop.over{border-color:var(--copper);background:color-mix(in srgb,var(--copper) 6%,transparent)}
-button,label.btn{border-radius:999px;border:1px solid var(--copper);background:var(--copper);color:var(--on-copper);font-weight:500}
-button.sec{background:var(--fill);color:var(--ink);border-color:var(--line-strong)}
-button:hover:not(:disabled),label.btn:hover{filter:brightness(1.08)}
-#card{border:1px solid var(--line);border-radius:24px}
+/* buttons: ordinary by default (like the main screens); copper only for the one main action */
+button,label.btn{min-height:var(--control-md);font-size:14px;border-radius:999px;border:1px solid var(--line-strong);background:var(--fill);color:var(--ink);font-weight:500}
+button:hover:not(:disabled),label.btn:hover{filter:none;background:var(--fill-hover)}
+#play,label.btn{background:var(--copper);border-color:var(--copper);color:var(--on-copper)}
+#play:hover:not(:disabled),label.btn:hover{background:var(--copper-hover)}
+button:disabled{opacity:.45}
+#card{border:1px solid var(--line);border-radius:28px}
 select{color:var(--ink);border:1px solid var(--line-strong)!important;border-radius:999px!important;
   background:var(--fill) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='%23e9ecea' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 14px center!important}
 select option{background:var(--surface);color:var(--ink)}
 /* game screen: graphite with the teal glow from the top, glass top bar, pill buttons */
 #stage{background:radial-gradient(40% 40% at 50% -10%,color-mix(in srgb,var(--glow-teal) 35%,transparent),color-mix(in srgb,var(--glow-teal) 0%,transparent) 70%),radial-gradient(40% 40% at 100% 110%,color-mix(in srgb,var(--glow-copper) 22%,transparent),color-mix(in srgb,var(--glow-copper) 0%,transparent) 70%),var(--bg)}
 body #gTop{background:color-mix(in srgb,var(--bg) 60%,transparent);border-bottom:1px solid var(--line);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
-body #gTop button{background:var(--fill);color:var(--ink);border:1px solid var(--line-strong);border-radius:999px;font-weight:500}
+body #gTop button{min-height:var(--control-sm);font-size:13px;background:var(--fill);color:var(--ink);border:1px solid var(--line-strong);border-radius:999px;font-weight:500}
 body #gTop button:hover:not(:disabled){filter:none;background:var(--fill-hover)}
 .dbgBtn{color:var(--muted)!important}
-#gameBox{border-radius:6px;overflow:hidden;box-shadow:var(--shadow-overlay)}
-.pb .k{background:var(--fill);border:1px solid rgba(255,255,255,.2);color:var(--ink);font-weight:500}
+#gameBox{border-radius:8px;overflow:hidden;box-shadow:var(--shadow-overlay)}
+.pb .k{background:var(--fill);border:1px solid var(--line-strong);color:var(--ink);font-weight:500}
 .pb.on .k,.dp .pb.on .k{background:var(--copper);border-color:var(--copper);color:var(--on-copper)}
-.dp .pb .k{background:var(--fill-hover);border-color:var(--line-strong);color:var(--white)}
+.dp .pb .k{background:var(--fill-hover);border-color:var(--line-strong);color:var(--white);border-radius:8px}
 /* app: dialogs over the dimmed screen */
 body.lib{background:var(--bg)}
 body.lib #ui{background:var(--scrim);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)}
-body.lib #card{background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:24px;box-shadow:var(--shadow-overlay)}
-body.lib #play{background:var(--copper);border-color:var(--copper);color:var(--on-copper)}
-body.lib .note{background:var(--fill);border-radius:16px}
+body.lib #card{background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:28px;box-shadow:var(--shadow-overlay)}
+body.lib #play{background:var(--copper);border-color:var(--copper);color:var(--on-copper);min-height:var(--control-md)}
+body.lib .note{background:var(--fill);border-radius:20px}
 .choice{background:var(--fill);border:1px solid var(--line);color:var(--ink);border-radius:14px;font-weight:500}
 .choice:hover{border-color:var(--copper)}
 .choice small{color:var(--muted)}
 .tapStart{background:color-mix(in srgb,var(--bg) 92%,transparent)}
+/* debug panel buttons: small ordinary buttons */
+#dbg header button,#dbgCopy,#dbgMin{min-height:28px;font-size:12px;border-radius:999px}
+#dbg{border-radius:14px}
+#diag{border-radius:8px}
+.pb.pill .k{border-radius:999px}
