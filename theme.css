@@ -28,11 +28,11 @@ nav a:hover:not(.on){color:var(--white);background:var(--fill)}
 .btn.pri:hover:not(:disabled){background:var(--cu2)}
 .btn.dsec{background:transparent;color:var(--red);border-color:color-mix(in srgb,var(--danger) 35%,transparent)}
 .btn.dsec:hover:not(:disabled){background:color-mix(in srgb,var(--danger) 8%,transparent)}
-.btn.danger{background:var(--red);color:var(--oncu);border-color:var(--red)}
-.btn:focus-visible,.card:focus-visible{outline:2px solid var(--cu);outline-offset:2px}
+.btn.danger{background:var(--red);color:var(--on-danger);border-color:var(--red)}
+.btn:focus-visible,.card:focus-visible{outline:2px solid var(--copper-ink);outline-offset:2px}
 .altlink{color:var(--ink-soft)}
 .altlink:hover{color:var(--white)}
-.chk input{accent-color:var(--cu)}
+.chk input{accent-color:var(--copper-ink)}
 
 /* select arrow: an SVG in a data-URI can't read a variable — its stroke %23e9ecea is --ink, keep them equal */
 /* type */
@@ -45,7 +45,7 @@ b{font-weight:500}
 /* home */
 .drop{background:var(--panel);border:1px dashed var(--line-dash);border-radius:28px;color:var(--g3)}
 .drop b{font-weight:300;font-size:26px}
-body.over .drop{border-color:var(--cu);background:color-mix(in srgb,var(--copper) 6%,transparent)}
+body.over .drop{border-color:var(--copper-ink);background:color-mix(in srgb,var(--copper) 6%,transparent)}
 .drop.libdrop b{font-size:20px}
 .chips span{font-weight:400;font-size:14px;padding:7px 15px;border-radius:999px;background:var(--panel);border:1px solid var(--line);color:var(--ink-soft)}
 .num{background:transparent;border:1px solid var(--line-dash);color:var(--ink);font-weight:300;width:40px;height:40px}
@@ -90,7 +90,7 @@ hr{background:var(--line)}
 .seg button.on{background:var(--white);color:var(--onw);font-weight:500;box-shadow:none}
 .kb:hover kbd{outline:1px solid var(--muted)}
 .kb.mine kbd{background:color-mix(in srgb,var(--copper) 18%,transparent);border-color:color-mix(in srgb,var(--copper) 55%,transparent)}
-.kb.wait kbd{outline:2px solid var(--cu);background:color-mix(in srgb,var(--copper) 18%,transparent)}
+.kb.wait kbd{outline:2px solid var(--copper-ink);background:color-mix(in srgb,var(--copper) 18%,transparent)}
 .kline{background:var(--panel);border:1px solid var(--line);border-radius:20px}
 .kt{background:var(--fill);border-radius:14px}
 .kt i{font-weight:400}
@@ -98,7 +98,7 @@ hr{background:var(--line)}
 .karr{background:var(--fill);color:var(--ink);border-radius:14px}
 .karr:hover:not(:disabled){background:var(--fill-hover)}
 .exes .choice{background:var(--fill);border:1px solid var(--line);color:var(--ink);border-radius:14px}
-.exes .choice:hover{border-color:var(--cu)}
+.exes .choice:hover{border-color:var(--copper-ink)}
 
 /* settings */
 .gp{background:var(--panel);border:1px solid var(--line);border-radius:20px}
@@ -150,7 +150,7 @@ dialog h2{font-weight:400}
 @keyframes ee-slide{0%{transform:translateX(-100%)}100%{transform:translateX(340%)}}
 
 /* program choice: the recommended one stands out, the rest of the list folds away */
-.exes .choice.rec{border-color:var(--cu);background:color-mix(in srgb,var(--copper) 8%,transparent)}
+.exes .choice.rec{border-color:var(--copper-ink);background:color-mix(in srgb,var(--copper) 8%,transparent)}
 .exes .tag{display:inline-block;font-size:11px;letter-spacing:.02em;padding:1px 8px;border-radius:999px;margin-left:8px;vertical-align:1px;background:var(--fill-hover);color:var(--g3)}
 .exes .choice.rec .tag{background:var(--cu);color:var(--oncu)}
 .exes .why{color:var(--g3);font-size:12px}
@@ -158,11 +158,25 @@ dialog h2{font-weight:400}
 .about h1{font-weight:300}
 .slist,.srow{border-color:var(--line)!important;border-width:1px}
 .srow b{font-weight:500}
-.btag{border-width:1px;border-color:var(--cu);color:var(--cu);border-radius:999px;font-weight:400}
+.btag{border-width:1px;border-color:var(--copper-ink);color:var(--copper-ink);border-radius:999px;font-weight:400}
 
 /* System icons: copper; the selected system (white pill) gets the deep copper */
-.sic{color:var(--cu)}
-.side a.on .sic{color:var(--cu-deep)}
+.sic{color:var(--copper-ink)}
+.side a.on .sic{color:var(--copper-on-selected)}
 
 /* 4 menu items on a phone: a bit tighter, and the row scrolls sideways if it still does not fit */
 @media (max-width:760px){ nav{min-width:0;overflow-x:auto;scrollbar-width:none} nav::-webkit-scrollbar{display:none} nav a{padding:0 9px;font-size:13px;white-space:nowrap} }
+
+/* light theme: the select arrow is a picture, give it the dark ink */
+[data-theme=light] select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='%2317191a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")}
+[data-theme=light] body::after{opacity:.05;mix-blend-mode:multiply}
+
+/* theme: quick switch in the top bar, and the «Оформление» segment in Settings */
+.thm{flex:none;display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;margin-left:8px;border-radius:999px;border:1px solid var(--line);background:var(--fill);color:var(--ink-soft);cursor:pointer}
+.thm:hover{background:var(--fill-hover);color:var(--ink)}
+.theme-seg{display:inline-flex;width:max-content}
+.bar .dl:empty + .thm{margin-left:auto}
+.theme-seg button{display:inline-flex;align-items:center;gap:6px}
+@media (max-width:760px){ .thm,.thm-hint{display:none} } /* phone: the top bar has no room — the switch lives in Settings */
+.settings .scol{display:flex;flex-direction:column;gap:48px;min-width:0}
+@media (max-width:760px){ .settings .scol{gap:32px} }

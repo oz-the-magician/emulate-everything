@@ -17,6 +17,6 @@ kbd,#fStrip kbd,#strip kbd{display:inline-flex;align-items:center;justify-conten
 #strip .hint,#fStrip .hint{color:var(--muted);font-size:13px}
 
 /* Keyboard focus: the same copper ring on everything you can reach with Tab */
-:where(a[href],button,select,input,textarea,summary,label.btn,[tabindex]:not([tabindex="-1"])):focus-visible{outline:2px solid var(--copper);outline-offset:2px}
-.search:focus-within{outline:2px solid var(--copper);outline-offset:2px}
+:where(a[href],button,select,input,textarea,summary,label.btn,[tabindex]:not([tabindex="-1"])):focus-visible{outline:2px solid var(--copper-ink);outline-offset:2px}
+.search:focus-within{outline:2px solid var(--copper-ink);outline-offset:2px}
 .search input:focus-visible{outline:0}
