@@ -502,7 +502,7 @@ async function play() {
       if (sys.core === 'dosbox_pure') { window.EJS_threads = true;
         if (!window.crossOriginIsolated) dlog('DOS не запустится: сервер запущен без нужных заголовков. Остановите его и запустите командой python3 serve.py', 'err'); }
       window.EJS_ready = () => dlog('EmulatorJS: интерфейс готов', 'ok');
-      window.EJS_onGameStart = () => { dlog('EmulatorJS: игра стартовала', 'ok'); gameStarted(); };
+      window.EJS_onGameStart = () => { dlog('EmulatorJS: игра стартовала', 'ok'); gpTakeOver(); gameStarted(); };
       dlog('EmulatorJS: ядро ' + sys.core + ', загружаю loader.js');
       if (compat) { window.EJS_webgl2Enabled = false; window.EJS_defaultOptions = {'webgl2Enabled':'disabled'}; }
       await loadScript(EJS_DATA + 'loader.js'); dlog('loader.js загружен', 'ok');
@@ -567,8 +567,86 @@ function renderPad(sysKey){
   // ⌘/Ctrl shortcuts, Esc and F-keys stay free.
   if (idx===undefined) { if (PADMAP && !e.metaKey && !e.ctrlKey && !/^(Escape|F\d+)$/.test(e.code)) { e.preventDefault(); e.stopImmediatePropagation(); } return; }
   e.preventDefault(); e.stopImmediatePropagation(); if (e.repeat) return;
+  if (type==='keydown') KB_HELD.add(idx); else KB_HELD.delete(idx);
   setBtn(idx, type==='keydown');
 }, true));
+// ---------- геймпад ----------
+// We read the gamepad ourselves (like the keyboard) instead of the engine's own handler: Chrome gives some gamepads
+// (e.g. 8BitDo in D-input mode) a "raw" layout — other button numbers, the D-pad as one hat axis — and the engine
+// would ignore them; the engine also loses a gamepad whose browser number isn't 0.
+// standard Gamepad buttons → engine buttons (same choice the engine makes itself: south = A, east = B, west = X, north = Y)
+const STD_TO_EJS = [8, 0, 9, 1, 10, 11, 12, 13, 2, 3, 14, 15, 4, 5, 6, 7];
+const EJS_NAME = {0:'B',1:'Y',2:'SELECT',3:'START',4:'↑',5:'↓',6:'←',7:'→',8:'A',9:'X',10:'L',11:'R',12:'L2',13:'R2',14:'L3',15:'R3'};
+// "raw" layouts: raw button → standard button, right-stick axes, hat axis (D-pad)
+const RAW_PADS = [
+  { name: '8BitDo (D-input)', test: id => /2dc8|8bitdo/i.test(id), btn: {1:0, 0:1, 4:2, 3:3, 6:4, 7:5, 8:6, 9:7, 10:8, 11:9, 13:10, 14:11}, rx: 2, ry: 5, hat: 9 },
+];
+const RAW_GENERIC = { name: 'общая', btn: null, rx: 2, ry: 3, hat: -1 }; // unknown raw gamepad: buttons in standard order, hat found by its rest value
+const ANALOG_SYS = new Set(['psx', 'n64']);
+const KB_HELD = new Set();        // engine buttons held on the keyboard (so the gamepad doesn't release them)
+let GP_PREV = {}, GP_SEEN = {}, GP_ON = false;
+function rawProfile(g) { return RAW_PADS.find(p => p.test(g.id)) || RAW_GENERIC; }
+function hatDir(v) { // hat axis: −1 up … 1 up-left in 8 steps of 2/7, anything above ~1 = rest
+  if (v === undefined || v > 1.05 || v < -1.05) return null;
+  return [[1,0,0,0],[1,0,0,1],[0,0,0,1],[0,1,0,1],[0,1,0,0],[0,1,1,0],[0,0,1,0],[1,0,1,0]][Math.round((v + 1) * 3.5) % 8]; // up, down, left, right
+}
+function readPad(g) {
+  const b = new Array(16).fill(false); let ax = g.axes[0] || 0, ay = g.axes[1] || 0, rx, ry;
+  if (g.mapping === 'standard') {
+    g.buttons.forEach((bt, i) => { if (i < 16 && bt.pressed) b[i] = true; });
+    rx = g.axes[2] || 0; ry = g.axes[3] || 0;
+  } else {
+    const p = rawProfile(g);
+    g.buttons.forEach((bt, i) => { if (!bt.pressed) return; const s = p.btn ? p.btn[i] : i; if (s !== undefined && s < 16) b[s] = true; });
+    rx = g.axes[p.rx] || 0; ry = g.axes[p.ry] || 0;
+    let hat = p.hat; if (hat < 0) hat = g.axes.findIndex(v => v > 1.05); // generic: the hat rests outside −1…1
+    const d = hat >= 0 ? hatDir(g.axes[hat]) : null;
+    if (d) d.forEach((on, k) => { if (on) b[12 + k] = true; });
+  }
+  return { b, ax, ay, rx, ry };
+}
+function gpSend(idx, val) { try { EJS_emulator.gameManager.simulateInput(0, idx, val); } catch (e) {} }
+function gpLoop() {
+  requestAnimationFrame(gpLoop);
+  if (!GP_ON || !PADMAP || $('stage').style.display !== 'flex' || !window.EJS_emulator || !EJS_emulator.gameManager) return;
+  const want = {}; // engine button → value
+  for (let i = 0; i < 24; i++) want[i] = 0;
+  const analog = picked && ANALOG_SYS.has(picked.sys);
+  for (const g of (navigator.getGamepads ? navigator.getGamepads() : [])) {
+    if (!g || !g.connected) continue;
+    if (!GP_SEEN[g.id]) { GP_SEEN[g.id] = 1; dlog('Геймпад: ' + g.id + ' · раскладка ' + (g.mapping === 'standard' ? 'стандартная' : 'своя (' + rawProfile(g).name + ')') + ' · кнопок ' + g.buttons.length + ', осей ' + g.axes.length, 'ok'); }
+    const r = readPad(g);
+    r.b.forEach((on, s) => { if (on) want[STD_TO_EJS[s]] = 1; });
+    const dz = v => Math.abs(v) < 0.2 ? 0 : v;
+    const ax = dz(r.ax), ay = dz(r.ay), rx = dz(r.rx), ry = dz(r.ry);
+    if (analog) {
+      if (ax > 0) want[16] = Math.max(want[16], ax); else if (ax < 0) want[17] = Math.max(want[17], -ax);
+      if (ay > 0) want[18] = Math.max(want[18], ay); else if (ay < 0) want[19] = Math.max(want[19], -ay);
+    } else { // no sticks on this system: the left stick works as the D-pad
+      if (ax > 0.5) want[7] = 1; if (ax < -0.5) want[6] = 1; if (ay > 0.5) want[5] = 1; if (ay < -0.5) want[4] = 1;
+    }
+    if (analog) {
+      if (rx > 0) want[20] = Math.max(want[20], rx); else if (rx < 0) want[21] = Math.max(want[21], -rx);
+      if (ry > 0) want[22] = Math.max(want[22], ry); else if (ry < 0) want[23] = Math.max(want[23], -ry);
+    }
+  }
+  for (let i = 0; i < 24; i++) {
+    const v = want[i], pv = GP_PREV[i] || 0;
+    if (v === pv) continue;
+    GP_PREV[i] = v;
+    if (i >= 16) { gpSend(i, Math.round(v * 0x7fff)); continue; }
+    if (!v && KB_HELD.has(i)) continue; // still held on the keyboard
+    gpSend(i, v ? 1 : 0);
+    (ELS[i] || []).forEach(el => el.classList.toggle('on', !!v));
+    if (v) dlog('Геймпад: нажата ' + (EJS_NAME[i] || i));
+  }
+}
+function gpTakeOver() { // the game started: switch off the engine's own gamepad handling, ours takes over
+  if (!PADMAP) return; // DOS etc.: no console buttons, leave the engine as it is
+  try { EJS_emulator.gamepad && EJS_emulator.gamepad.terminate(); } catch (e) {}
+  GP_PREV = {}; GP_ON = true;
+}
+requestAnimationFrame(gpLoop);
 function fitGame(sysKey){
   const [w,h] = NATIVE[sysKey] || [320,240]; const c = $('center').getBoundingClientRect();
   if (FULL) { // на весь экран: максимум, без искажений (поля по бокам или сверху-снизу)
