@@ -1,0 +1,41 @@
+/* ===== Emulate Everything — one palette for every screen (index, player, core-player).
+   Values = design system tokens (https://claude.ai/artifact/WkVfgne7XmSmvPehcMsKPb, tokens.json).
+   Change a colour here, nowhere else. Theme files use only these names. ===== */
+:root{
+  /* surfaces */
+  --bg:#121314;                       /* page background */
+  --surface:#1b1d1e;                  /* dialogs, plaques, dropdown lists */
+  --panel:rgba(255,255,255,.035);     /* see-through panels on the background */
+  --fill:rgba(255,255,255,.06);       /* secondary buttons, fields, key tiles */
+  --fill-hover:rgba(255,255,255,.1);  /* the same fill on hover */
+  --line:rgba(255,255,255,.08);       /* thin borders, dividers */
+  --line-strong:rgba(255,255,255,.16);/* borders of controls */
+  /* text: three greys only */
+  --ink:#e9ecea;                      /* main text */
+  --ink-soft:#c4cbc8;                 /* menu items, «back» links, captions */
+  --muted:#959d9a;                    /* labels, service text */
+  --white:#f1f2ef;                    /* selected menu item / segment */
+  --on-white:#151617;
+  /* copper: the one accent */
+  --copper:#e2a58b;
+  --copper-hover:#ecb39b;
+  --on-copper:#1b1412;
+  --copper-deep:#a0563a;              /* copper on white */
+  --copper-soft:rgba(226,165,139,.14);
+  /* states */
+  --danger:#f0a497;
+  --success:#7fcfb9;
+  /* glows (never text) */
+  --glow-teal:#3a8f86;
+  --glow-copper:#96664a;
+  /* shadows */
+  --shadow-raise:0 12px 30px rgba(0,0,0,.45);
+  --shadow-overlay:0 20px 60px rgba(0,0,0,.6);
+  /* not yet in the design system — to be added there in step 3 */
+  --scrim:rgba(8,9,10,.6);            /* dims the screen behind a dialog */
+  color-scheme:dark;
+
+  /* old names still used in style.css — aliases, do not use in new code */
+  --g3:var(--muted);--g2:var(--fill-hover);--g1:var(--fill);--acc:var(--copper);--red:var(--danger);
+  --cu:var(--copper);--cu2:var(--copper-hover);--oncu:var(--on-copper);--onw:var(--on-white);--line2:var(--line-strong);--cu-deep:var(--copper-deep);
+}
