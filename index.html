@@ -57,7 +57,7 @@ function render() {
 }
 const coverURLs = {};
 function coverURL(g) { if (!coverSize(g)) return null; const k = g.id + g.coverAt; return coverURLs[k] || (coverURLs[k] = LIB.coverURL(g)); }
-function coverStyle(g) { const u = coverURL(g); return u ? ` style="background:#1a1c1d url('${u}') center/cover no-repeat"` : ''; }
+function coverStyle(g) { const u = coverURL(g); return u ? ` style="background:var(--surface) url('${u}') center/cover no-repeat"` : ''; }
 function cardHTML(g) {
   return `<div class="card" data-id="${encodeURIComponent(g.id)}" tabindex="0">
     <div class="cover"${coverStyle(g)}><em>${g.sys || '?'}</em>
@@ -213,6 +213,7 @@ function themeChoice() { try { return localStorage.getItem(THEME_KEY) || 'auto';
 function themeNow() { const c = themeChoice(); return c === 'auto' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : c; }
 function applyTheme() {
   const t = themeNow(); document.documentElement.dataset.theme = t;
+  const mc = document.querySelector('meta[name=theme-color]'); if (mc) mc.content = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(); // phone status bar follows the theme
   const b = $('thm'); if (b) { b.innerHTML = ic(t === 'light' ? 'moon' : 'sun', 18); b.title = t === 'light' ? 'Тёмная тема' : 'Светлая тема'; b.setAttribute('aria-label', b.title); }
   document.querySelectorAll('[data-theme-pick]').forEach(x => x.classList.toggle('on', x.dataset.themePick === themeChoice()));
 }

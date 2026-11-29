@@ -37,6 +37,7 @@
   --line-dash:rgba(255,255,255,.22); /* dashed borders: drop zone, empty library */
   --on-white-muted:#5b5f5d;           /* secondary text on a white pill (file count of the selected system) */
   --scrim:rgba(8,9,10,.6);            /* dims the screen behind a dialog */
+  --screen:#000;                      /* behind the game picture (same in both themes) */
   color-scheme:dark;
 
   /* old names still used in style.css — aliases, do not use in new code */
