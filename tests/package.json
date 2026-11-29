@@ -1,0 +1,9 @@
+{
+  "name": "emulate-everything-tests",
+  "private": true,
+  "description": "Automatic checks for Emulate Everything — run ./run.sh",
+  "type": "module",
+  "devDependencies": {
+    "playwright": "1.63.0"
+  }
+}

@@ -969,7 +969,8 @@ function confirmDlg(title, text, ok, fn) {
   d.innerHTML = `<h2>${title}</h2><p class="muted" style="margin:0">${text}</p><div class="row"><button class="btn danger" style="flex:1" id="dOk">${ic('trash-2', 18)}${ok}</button><button class="btn" id="dNo">Отмена</button></div>`;
   $('dOk').onclick = async () => { d.close(); await fn(); }; $('dNo').onclick = () => d.close(); d.showModal(); $('dNo').focus(); // deleting can't be undone: Enter should not delete by accident
 }
-const NOT_GAME = /^(png|jpe?g|gif|webp|heic|bmp|tiff?|svg|mp4|mov|m4v|webm|avi|mkv|mp3|wav|m4a|aac|flac|ogg|pdf|txt|md|rtf|docx?|xlsx?|pptx?|key|pages|numbers|html?|dmg|pkg)$/i;
+// not «md»: that is also a Mega Drive cartridge (a stray Markdown note just ends up «not recognised» on the console screen)
+const NOT_GAME = /^(png|jpe?g|gif|webp|heic|bmp|tiff?|svg|mp4|mov|m4v|webm|avi|mkv|mp3|wav|m4a|aac|flac|ogg|pdf|txt|rtf|docx?|xlsx?|pptx?|key|pages|numbers|html?|dmg|pkg)$/i;
 function infoDialog(title, text) {
   const d = $('dlg');
   d.innerHTML = `<h2>${title}</h2><p class="muted" style="margin:0">${text}</p><div class="row"><button class="btn pri" style="flex:1" id="dNo">Понятно</button></div>`;

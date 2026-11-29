@@ -1,0 +1,5 @@
+node_modules/
+shots/
+last-run.txt
+run-output.txt
+.download-failed
