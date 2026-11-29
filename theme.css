@@ -180,3 +180,17 @@ dialog h2{font-weight:400}
 @media (max-width:760px){ .thm,.thm-hint{display:none} } /* phone: the top bar has no room — the switch lives in Settings */
 .settings .scol{display:flex;flex-direction:column;gap:48px;min-width:0}
 @media (max-width:760px){ .settings .scol{gap:32px} }
+
+/* a cover picture is shown whole (contain); the free space around it is a blurred, dimmed copy of the same picture */
+.cover.img{overflow:hidden;background:var(--surface)}
+.cover.img::before,.cover.img::after{content:'';position:absolute;inset:0;pointer-events:none;border-radius:inherit}
+.cover.img::before{background:var(--cv) center/cover no-repeat;filter:blur(22px) saturate(1.15) brightness(.55);transform:scale(1.25)}
+.cover.img::after{background:var(--cv) center/contain no-repeat}
+:root[data-theme=light] .cover.img::before{filter:blur(22px) saturate(1.1) brightness(1.05);opacity:.75}
+.cover.img>em{position:relative;z-index:1}
+.cover.img>.pl,.cover.img>.del,.cover.img>.cvtools,.cover.img>.cvadd{z-index:2}
+/* «Найти обложку» shows its state itself: searching stays fully visible; «Не найдено» / «Нет связи» are quiet */
+.btn[data-st=busy]{opacity:1}
+.btn[data-st=none],.btn[data-st=err]{opacity:1;color:var(--muted);cursor:default}
+/* the two buttons in an empty cover frame: always one under the other, both as wide as the wider one */
+.cvbtns{display:inline-grid;grid-template-columns:1fr;gap:8px}

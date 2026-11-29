@@ -114,10 +114,11 @@ kbd{font:500 13px Inter,sans-serif;padding:3px 9px;border-radius:6px;display:inl
 .a2hs span{color:var(--g3);font-size:13px;line-height:1.45}
 .a2hs button{position:absolute;top:8px;right:8px;width:32px;height:32px;border:0;background:none;font-size:16px;color:var(--g3);cursor:pointer}
 body{padding-top:env(safe-area-inset-top)}
-/* обложка всегда одного размера (как коробка игры, 3:4), выровнена по верху — на карточке, на экране запуска, у любой системы */
+/* экран файла: ширина обложки постоянная, высота — вровень с правой колонкой (не ниже квадрата); на телефоне 3:4 */
 @media (min-width:761px){
   .dwrap{align-items:flex-start}
-  .cover.big{width:340px;flex:none;aspect-ratio:3/4;align-self:flex-start}
+  .dwrap{align-items:stretch}
+  .cover.big{width:340px;flex:none;aspect-ratio:auto;align-self:stretch;min-height:340px}
   .dinfo{max-width:680px}
 }
 /* экран запуска: всё в один экран — название не длиннее двух строк, клавиши в две колонки */

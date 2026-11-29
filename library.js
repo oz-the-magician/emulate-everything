@@ -86,7 +86,7 @@ const DISK = (() => {
       await this.put(item);
     },
     async patch(it, fields) {
-      const base = safe(it.name.replace(/\.[^.]+$/, ''));
+      const base = safe(it.name);   // with the extension: «Mario.nes» and «Mario.zip» get their own cover and save
       if ('cover' in fields) {
         if (it.coverFile) await inv('trash', { rel: it.coverFile });
         it.coverFile = null; it.coverSize = 0;
@@ -173,7 +173,7 @@ async function zipEntries(file) {
     const name = new TextDecoder().decode(new Uint8Array(cd.buffer, cd.byteOffset + p + 46, nl));
     if (usize === 0xffffffff && el >= 12) usize = Number(cd.getBigUint64(p + 46 + nl + 4, true));
     // off / method / csize: where the packed file starts — lets us peek at the start of an .exe (zipHead)
-    out.push({ name, size: usize, enc: !!(cd.getUint16(p + 8, true) & 1), off: cd.getUint32(p + 42, true), method: cd.getUint16(p + 10, true), csize: cd.getUint32(p + 20, true) });
+    out.push({ name, size: usize, crc: cd.getUint32(p + 16, true).toString(16).toUpperCase().padStart(8, '0'), enc: !!(cd.getUint16(p + 8, true) & 1), off: cd.getUint32(p + 42, true), method: cd.getUint16(p + 10, true), csize: cd.getUint32(p + 20, true) });
     p += 46 + nl + el + cl;
   }
   return out;

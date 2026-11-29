@@ -24,6 +24,7 @@
 <link rel="stylesheet" href="ui.css">
 <script src="icons.js"></script>
 <script src="library.js"></script>
+<script src="covers.js"></script>
 </head>
 <body>
 <header class="bar">
@@ -47,7 +48,20 @@ async function refresh() {
   const total = games.reduce((a, g) => a + itemSize(g), 0);
   $('used').textContent = games.length ? 'Занято ' + fmtSize(total) : '';
   render();
+  coverPass();
 }
+// ---- covers found automatically (covers.js): one search at a time in the background; the page redraws when one arrives
+let coverT;
+function coverFound(r) {
+  if (r !== 'found') return;
+  clearTimeout(coverT); coverT = setTimeout(() => {
+    const a = document.activeElement;   // never redraw under someone typing in the search field
+    if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) { LIB.all().then(x => games = x); return; }
+    refresh();
+  }, 700);
+}
+COVERS.setLog(elog);
+function coverPass() { for (const g of games) if (COVERS.wants(g)) COVERS.queue(g, null, coverFound); }
 function view() { return /^#(game|launch)\//.test(location.hash) ? 'game' : location.hash === '#library' ? 'library' : location.hash === '#settings' ? 'settings' : location.hash === '#about' ? 'about' : 'home'; }
 function render() {
   const v = view();
@@ -57,10 +71,11 @@ function render() {
 }
 const coverURLs = {};
 function coverURL(g) { if (!coverSize(g)) return null; const k = g.id + g.coverAt; return coverURLs[k] || (coverURLs[k] = LIB.coverURL(g)); }
-function coverStyle(g) { const u = coverURL(g); return u ? ` style="background:var(--surface) url('${u}') center/cover no-repeat"` : ''; }
+// the picture is shown whole; the free space around it is filled with a blurred copy (theme.css .cover.img)
+function coverStyle(g) { const u = coverURL(g); return u ? ` style="--cv:url('${u}')"` : ''; }
 function cardHTML(g) {
   return `<div class="card" data-id="${encodeURIComponent(g.id)}" tabindex="0">
-    <div class="cover"${coverStyle(g)}><em>${g.sys || '?'}</em>
+    <div class="cover${coverURL(g) ? ' img' : ''}"${coverStyle(g)}><em>${g.sys || '?'}</em>
       <button class="del" title="Удалить" data-del="${encodeURIComponent(g.id)}">${ic('trash-2', 18)}</button></div>
     <b title="${g.title}">${g.title}</b><small>${g.sys || 'Система определится при запуске'} · ${fmtSize(g.size)}</small></div>`;
 }
@@ -145,9 +160,9 @@ function cardShell(g, o) {
     .concat(stateSize(g) ? ['сохранение ' + fmtDate(g.stateAt) + ' · ' + fmtSize(stateSize(g))] : []);
   return `<div class="detail launch">
     <a class="back" href="#library">← Библиотека</a>
-    <div class="dwrap"><div class="cover big ${u ? 'has' : ''}" id="cv"${coverStyle(g)}><em>${g.sys || '?'}</em>
+    <div class="dwrap"><div class="cover big ${u ? 'has img' : ''}" id="cv"${coverStyle(g)}><em>${g.sys || '?'}</em>
         ${u ? `<div class="cvtools"><button class="btn" data-cv="pick">${ic('image-plus', 18)}Заменить</button><button class="btn" data-cv="rm">${ic('x', 18)}Убрать</button></div>`
-            : `<div class="cvadd">${ic('image-plus', 36, 1.5)}<button class="btn" data-cv="pick">Добавить обложку</button><span>или перетащите картинку сюда</span></div>`}</div>
+            : `<div class="cvadd">${ic('image-plus', 36, 1.5)}<div class="cvbtns">${COVERS.sysOf(g.sys) ? `<button class="btn" data-cv="find" title="Из открытой базы libretro">${ic('search', 18)}Найти обложку</button>` : ''}<button class="btn" data-cv="pick">Добавить свою</button></div><span>или перетащите картинку сюда</span></div>`}</div>
       <div class="dinfo"><h1>${g.title}</h1><div class="muted" style="font-size:16px">${o.sub}</div>
         ${o.mid || ''}
         <div class="acts" style="align-items:center">${o.acts}</div>
@@ -163,13 +178,30 @@ function bindCard(g) {
   if ($('dReveal')) $('dReveal').onclick = () => LIB.reveal(g.id);
   const cv = $('cv');
   const setCover = async f => { if (!f || !/^image\//.test(f.type)) { toast('Для обложки нужна картинка: PNG, JPG или WebP.'); return; }
-    try { const b = await makeCover(f); await LIB.patch(g.id, { cover: b, coverAt: Date.now() }); refresh(); } catch (e) { toast('Не&nbsp;получилось открыть эту картинку.'); } };
+    try { const b = await makeCover(f); await LIB.patch(g.id, { cover: b, coverAt: Date.now(), coverAuto: false, coverOff: false }); refresh(); } catch (e) { toast('Не&nbsp;получилось открыть эту картинку.'); } };
   cv.onclick = async e => { const b = e.target.closest('[data-cv]'); if (!b) return;
-    if (b.dataset.cv === 'rm') { await LIB.patch(g.id, { cover: null }); refresh(); }
+    if (b.dataset.cv === 'rm') { await LIB.patch(g.id, { cover: null, coverAuto: false, coverOff: true }); refresh(); }   // removed by hand: not searched again by itself
+    else if (b.dataset.cv === 'find') { if (b.dataset.st === 'busy') return; elog('«Найти обложку»: ' + g.name);
+      await LIB.patch(g.id, { coverOff: false }); findBtn(g, b); }
     else { $('pickCover').onchange = ev => { setCover(ev.target.files[0]); ev.target.value = ''; }; $('pickCover').click(); } };
+  const fb = cv.querySelector('[data-cv=find]');
+  if (fb && COVERS.busy(g.id)) findBtn(g, fb); else if (fb && COVERS.last(g.id) === 'none') findBtn(g, fb, 'none');
   cv.addEventListener('dragover', e => { e.preventDefault(); e.stopPropagation(); cv.classList.add('over'); });
   cv.addEventListener('dragleave', () => cv.classList.remove('over'));
   cv.addEventListener('drop', e => { e.preventDefault(); e.stopPropagation(); cv.classList.remove('over'); document.body.classList.remove('over'); setCover(e.dataTransfer.files[0]); });
+}
+// «Найти обложку»: the button carries the state — «Ищем…» with a spinner → the cover appears, or «Не найдено» / «Нет связи»
+function findBtn(g, b, shown) {
+  if (!b.style.minWidth) b.style.minWidth = b.getBoundingClientRect().width + 'px';   // the label changes, the button doesn't move
+  const set = (st, html, off) => { b.dataset.st = st; b.disabled = !!off; b.innerHTML = html; };
+  if (shown === 'none') { set('none', `${ic('x', 18)}Не&nbsp;найдено`, true); return; }
+  set('busy', `<span class="spin" style="display:inline-flex">${ic('loader-circle', 18)}</span>Ищем…`, true);
+  COVERS.queue(g, null, r => {
+    if (!b.isConnected) return;
+    if (r === 'found') { refresh(); return; }
+    if (r === 'error') { set('err', `${ic('x', 18)}Нет связи`, true); setTimeout(() => b.isConnected && set('', `${ic('search', 18)}Найти обложку`), 4000); return; }
+    set('none', `${ic('x', 18)}Не&nbsp;найдено`, true);
+  }, true);
 }
 // The line under the cover when there are no keys of ours (Windows, DOS, unknown system)
 function notePanel(label, icon, text) {
@@ -239,6 +271,11 @@ async function renderSettings() {
       <div class="seg theme-seg">${[['auto','Авто','sun-moon'],['dark','Тёмная','moon'],['light','Светлая','sun']].map(([v,n,i]) => `<button type="button" data-theme-pick="${v}" class="${themeChoice() === v ? 'on' : ''}">${ic(i, 16)}${n}</button>`).join('')}</div>
       <p class="muted" style="font-size:12px;margin:8px 0 0">«Авто»&nbsp;— как в&nbsp;системе: если ваш Mac или&nbsp;телефон переключается на&nbsp;ночь, тема переключится вместе с&nbsp;ним.<span class="thm-hint"> Быстро сменить тему можно кнопкой в&nbsp;правом верхнем углу.</span></p>
     </section>
+    <section><h1>Обложки</h1>
+      <label class="chk"><input type="checkbox" id="autoCover" ${COVERS.auto() ? 'checked' : ''}> Искать обложки автоматически</label>
+      <div><button class="btn" id="findAll">${ic('search', 18)}Найти обложки для&nbsp;всей библиотеки</button></div>
+      <p class="muted" style="font-size:12px;margin:0">Обложки из&nbsp;открытой базы libretro: приставки находятся по&nbsp;отпечатку файла, диски и&nbsp;DOS&nbsp;— по&nbsp;названию. Для&nbsp;поиска названия файлов отправляются на&nbsp;GitHub, где лежит база; сами файлы не&nbsp;покидают устройство. Своя обложка всегда главнее, а&nbsp;убранную вручную мы сами не&nbsp;ищем.</p>
+    </section>
     <section><h1>Место</h1>
       <div class="facts"><span class="muted">Занято библиотекой</span><b>${fmtSize(total)}</b></div>
       <div class="meter"><i style="width:${pct}%"></i></div>
@@ -248,6 +285,19 @@ async function renderSettings() {
       <div><button class="btn dsec" id="clearAll2" ${games.length ? '' : 'disabled style="opacity:.5"'}>${ic('trash-2', 18)}Очистить библиотеку</button></div></section></div></div>`;
   if ($('clearAll2') && games.length) $('clearAll2').onclick = () => confirmDlg('Очистить библиотеку?', `Все файлы, обложки и&nbsp;сохранения будут удалены, освободится ${fmtSize(total)}.`, 'Очистить всё', async () => { await LIB.clear(); refresh(); });
   if ($('revealAll')) $('revealAll').onclick = () => DISK.reveal(null);
+  $('autoCover').onchange = e => { COVERS.setAuto(e.target.checked); if (e.target.checked) coverPass(); };
+  $('findAll').onclick = async () => {
+    const list = games.filter(g => !coverSize(g) && !g.coverOff && COVERS.sysOf(g.sys));   // a cover removed by hand stays removed
+    if (!list.length) { toast(games.some(g => !coverSize(g) && !g.coverOff) ? 'Для&nbsp;оставшихся файлов в&nbsp;базе нет обложек (Windows, Mac или&nbsp;система ещё не&nbsp;определена).' : 'Обложки уже есть у&nbsp;всех файлов.'); return; }
+    const b = $('findAll'); b.disabled = true; let n = 0, found = 0, err = 0;
+    for (const g of list) {
+      COVERS.queue(g, null, r => { n++; found += r === 'found'; err += r === 'error';
+        if (n < list.length) { b.innerHTML = `<span class="spin" style="display:inline-flex">${ic('loader-circle', 18)}</span>Ищу обложки: ${n} из&nbsp;${list.length}`; return; }
+        b.disabled = false; b.innerHTML = ic('search', 18) + 'Найти обложки для&nbsp;всей библиотеки';
+        toast(err === list.length ? 'Не&nbsp;получилось связаться с&nbsp;базой обложек. Проверьте интернет.'
+          : `Нашлось обложек: ${found} из&nbsp;${list.length}` + (err ? ` · ещё ${err}&nbsp;— нет связи, попробуйте позже` : '')); refresh(); }, true); }
+    b.innerHTML = `<span class="spin" style="display:inline-flex">${ic('loader-circle', 18)}</span>Ищу обложки: 0 из&nbsp;${list.length}`;
+  };
   pollPad();
 }
 let padTimer;
@@ -912,6 +962,7 @@ async function addFilesInner(files) {
     if (win && last.sys !== 'Windows') last = await LIB.patch(last.id, { sys: 'Windows' }) || last;
     if (mac && last.sys !== 'Mac') last = await LIB.patch(last.id, { sys: 'Mac' }) || last;
     if (h && LIB.isApp) { if (f.size >= ADD_BIG) addBar(f, 'Распаковываю'); last = await unpackInApp(last, h) || last; }
+    if (COVERS.wants(last)) COVERS.queue(last, f, coverFound);   // the file is still at hand: a zip or a ROM gives its checksum right away
   }
   if (files.length === 1 && last) { await refresh(); location.hash = '#game/' + encodeURIComponent(last.id); return; }
   location.hash = '#library'; refresh();
