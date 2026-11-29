@@ -36,7 +36,7 @@
   <button class="thm" id="thm" type="button"></button>
 </header>
 <main id="view"></main>
-<input id="pick" type="file" multiple hidden><input id="pickCover" type="file" accept="image/*" hidden>
+<input id="pick" type="file" multiple hidden><input id="pickCover" type="file" accept="image/*" hidden><input id="pickLib" type="file" accept=".zip,application/zip" hidden>
 <dialog id="dlg"></dialog>
 <script>
 const $ = id => document.getElementById(id);
@@ -50,6 +50,7 @@ async function refresh() {
   $('used').textContent = games.length ? 'Занято ' + fmtSize(total) : '';
   render();
   coverPass();
+  safariNote();
 }
 // ---- covers found automatically (covers.js): one search at a time in the background; the page redraws when one arrives
 let coverT;
@@ -286,10 +287,14 @@ async function renderSettings() {
       <div class="meter"><i style="width:${pct}%"></i></div>
       <div class="facts"><span class="muted">Ещё можно занять</span><b>${free != null ? '≈ ' + fmtSize(free) : 'неизвестно'}</b>
         <span class="muted">Где хранится</span><b>${LIB.isApp ? 'Документы → Emulate Everything' : 'В&nbsp;этом браузере, на&nbsp;этом устройстве'}</b></div>${LIB.isApp ? '<div><button class="btn" id="revealAll">Показать в&nbsp;Finder</button></div>' : ''}
-      <p class="muted" style="font-size:12px">${LIB.isApp ? 'Это обычная папка: файлы, обложки и&nbsp;сохранения лежат в&nbsp;ней файлами. Удалённое попадает в&nbsp;Корзину.' : 'Файлы не&nbsp;отправляются в&nbsp;интернет. Если очистить данные браузера, библиотека пропадёт.'}</p>
+      <p class="muted" style="font-size:12px">${LIB.isApp ? 'Это обычная папка: файлы, обложки и&nbsp;сохранения лежат в&nbsp;ней файлами. Удалённое попадает в&nbsp;Корзину.' : 'Файлы не&nbsp;отправляются в&nbsp;интернет. Если очистить данные браузера, библиотека пропадёт.'}</p>${LIB.isApp ? '' : `
+      <div style="display:inline-grid;gap:10px;align-self:flex-start"><button class="btn" type="button" id="libSave" ${games.length ? '' : 'disabled'}>${ic('save', 18)}Сохранить в&nbsp;файл</button><button class="btn" type="button" id="libLoad">${ic('upload', 18)}Восстановить из&nbsp;файла</button></div>
+      <p class="muted" style="font-size:12px;margin:0">Один zip-файл с&nbsp;файлами, обложками и&nbsp;сохранениями&nbsp;— чтобы перенести библиотеку в&nbsp;другой браузер или&nbsp;на&nbsp;другое устройство либо не&nbsp;потерять её. При&nbsp;восстановлении файлы добавляются к&nbsp;библиотеке, повторы пропускаются. ${DOS_NOTE}</p>`}
       <div><button class="btn dsec" id="clearAll2" ${games.length ? '' : 'disabled style="opacity:.5"'}>${ic('trash-2', 18)}Очистить библиотеку</button></div></section></div></div>`;
   if ($('clearAll2') && games.length) $('clearAll2').onclick = () => confirmDlg('Очистить библиотеку?', `Все файлы, обложки и&nbsp;сохранения будут удалены, освободится ${fmtSize(total)}.`, 'Очистить всё', async () => { await LIB.clear(); refresh(); });
   if ($('revealAll')) $('revealAll').onclick = () => DISK.reveal(null);
+  if ($('libSave')) $('libSave').onclick = () => saveLibraryFile($('libSave'));
+  if ($('libLoad')) { $('libLoad').onclick = () => $('pickLib').click(); $('pickLib').onchange = e => { const f = e.target.files[0]; e.target.value = ''; restoreLibraryFile(f, $('libLoad')); }; }
   $('autoCover').onchange = e => { COVERS.setAuto(e.target.checked); if (e.target.checked) coverPass(); };
   $('findAll').onclick = async () => {
     const list = games.filter(g => !coverSize(g) && !g.coverOff && COVERS.sysOf(g.sys));   // a cover removed by hand stays removed
@@ -856,6 +861,104 @@ document.addEventListener('wheel', e => {
   e.preventDefault();
   el.scrollLeft += d;
 }, { passive: false });
+// ---- Library to a file and back (web only). One zip without compression: the files, covers, game saves and library.json
+// with everything else (titles, systems, keys). Restoring adds to the library; a file that is already there (same name and size) is skipped.
+// Saves made inside DOS games live in the js-dos engine's own storage — they are not in the file, and the window says so.
+const LIBFILE_FORMAT = 'emulate-everything-library', BIG_LIB = 1024 ** 3;
+let jszipP;
+function loadJSZip() {   // our own copy, loaded only when needed
+  return jszipP || (jszipP = new Promise((ok, no) => { if (window.JSZip) return ok(window.JSZip);
+    const s = document.createElement('script'); s.src = 'engines/jszip/jszip.min.js'; s.onload = () => ok(window.JSZip); s.onerror = () => { jszipP = null; no(new Error('JSZip')); }; document.head.append(s); }));
+}
+const zipSafe = n => n.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(-120);
+const busyBtn = (b, text) => { b.disabled = true; b.innerHTML = `<span class="spin" style="display:inline-flex">${ic('loader-circle', 18)}</span>${text}`; };
+const hasDos = list => list.some(g => g.sys === 'DOS');
+const DOS_NOTE = 'Сохранения внутри DOS-игр движок хранит отдельно: в&nbsp;файл они не&nbsp;попадают и&nbsp;при&nbsp;переносе на&nbsp;другое устройство или&nbsp;в&nbsp;другой браузер пропадут.';
+
+async function saveLibraryFile(b) {
+  const all = await LIB.all(); if (!all.length) return;
+  const total = all.reduce((a, g) => a + itemSize(g), 0);
+  if (total >= BIG_LIB && !(await askDlg('Большая библиотека', `Библиотека занимает ${fmtSize(total)}. Пока файл собирается, браузеру нужно столько&nbsp;же свободной памяти&nbsp;— на&nbsp;телефоне он может не&nbsp;справиться. Надёжнее сохранять с&nbsp;компьютера.`, 'Всё равно сохранить', 'Отмена'))) return;
+  const label = b.innerHTML; busyBtn(b, 'Собираю файл…');
+  try {
+    const JSZip = await loadJSZip(), zip = new JSZip(), items = [];
+    all.forEach((g, i) => {
+      const n = String(i + 1).padStart(4, '0'), meta = Object.assign({}, g);
+      delete meta.blob; delete meta.cover; delete meta.state;
+      if (g.blob) zip.file(meta._file = `files/${n} ${zipSafe(g.name)}`, g.blob, { binary: true });
+      if (g.cover) zip.file(meta._cover = `covers/${n}.jpg`, g.cover, { binary: true });
+      if (g.state) zip.file(meta._state = `saves/${n}.state`, g.state, { binary: true });
+      items.push(meta);
+    });
+    zip.file('library.json', JSON.stringify({ format: LIBFILE_FORMAT, version: 1, app: APP_VERSION, saved: new Date().toISOString(), items }, null, 1));
+    const out = await zip.generateAsync({ type: 'blob', compression: 'STORE', streamFiles: true },
+      m => { b.lastChild.textContent = `Сохраняю… ${Math.floor(m.percent)}%`; });
+    const a = document.createElement('a'), d = new Date(), pad = x => String(x).padStart(2, '0');
+    a.href = URL.createObjectURL(out); a.download = `Emulate Everything — библиотека ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.zip`;
+    document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    try { localStorage.setItem('ee-lib-saved', String(Date.now())); } catch (e) {}
+    toast(`Библиотека сохранена в&nbsp;файл: ${all.length} ${plural(all.length, 'файл', 'файла', 'файлов')}, ${fmtSize(out.size)}.` + (hasDos(all) ? '<br>' + DOS_NOTE : ''), hasDos(all) ? 9000 : 5000);
+  } catch (e) {
+    toast('Не&nbsp;получилось сохранить библиотеку' + (/JSZip/.test(e.message) ? '&nbsp;— обновите страницу и&nbsp;попробуйте ещё раз.' : ': ' + (e.message || e) + '. Возможно, не&nbsp;хватило памяти.'), 9000);
+  } finally { b.disabled = false; b.innerHTML = label; }
+}
+
+async function restoreLibraryFile(f, b) {
+  if (!f) return;
+  const notOurs = () => infoDialog('Это не&nbsp;файл библиотеки', 'Выберите zip-файл, который сохранила кнопка «Сохранить в&nbsp;файл» в&nbsp;Настройках Emulate Everything.');
+  if (f.size >= BIG_LIB && !(await askDlg('Большой файл', `Файл библиотеки весит ${fmtSize(f.size)}. Пока он читается, браузеру нужно столько&nbsp;же свободной памяти&nbsp;— на&nbsp;телефоне он может не&nbsp;справиться.`, 'Всё равно восстановить', 'Отмена'))) return;
+  try { const est = await navigator.storage.estimate(); if (est.quota && est.quota - (est.usage || 0) < f.size) {
+    if (!(await askDlg('Может не&nbsp;хватить места', `Файл весит ${fmtSize(f.size)}, а&nbsp;браузер готов отдать ещё примерно ${fmtSize(est.quota - (est.usage || 0))}. Часть файлов может не&nbsp;поместиться.`, 'Всё равно восстановить', 'Отмена'))) return; } } catch (e) {}
+  const label = b.innerHTML; busyBtn(b, 'Читаю файл…');
+  let added = 0, dup = 0, bad = 0, full = false, data, zip;
+  try {
+    const JSZip = await loadJSZip();
+    try { zip = await JSZip.loadAsync(f); data = JSON.parse(await zip.file('library.json').async('string')); } catch (e) { notOurs(); return; }
+    if (!data || data.format !== LIBFILE_FORMAT || !Array.isArray(data.items)) { notOurs(); return; }
+    try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {}
+    const have = new Set((await LIB.all()).map(g => g.id));
+    for (const [i, meta] of data.items.entries()) {
+      b.lastChild.textContent = `Восстанавливаю: ${i + 1} из ${data.items.length}`;
+      if (!meta || !meta.id || have.has(meta.id)) { dup++; continue; }      // already in the library: never a second copy
+      const fe = meta._file && zip.file(meta._file); if (!fe) { bad++; continue; }
+      const item = Object.assign({}, meta); delete item._file; delete item._cover; delete item._state;
+      try {
+        item.blob = new File([await fe.async('blob')], meta.name);
+        const ce = meta._cover && zip.file(meta._cover); if (ce) item.cover = new Blob([await ce.async('arraybuffer')], { type: 'image/jpeg' });
+        const se = meta._state && zip.file(meta._state); if (se) item.state = await se.async('arraybuffer');
+        await IDB.put(item); have.add(meta.id); added++;
+      } catch (e) { if (e && e.name === 'QuotaExceededError') { full = true; break; } bad++; }
+    }
+  } catch (e) {
+    toast('Не&nbsp;получилось восстановить: ' + (e.message || e), 9000);
+  } finally { b.disabled = false; b.innerHTML = label; }
+  if (!data) return;
+  await refresh();
+  const parts = [`Добавлено: ${added}`];
+  if (dup) parts.push(`уже были в&nbsp;библиотеке: ${dup}`);
+  if (bad) parts.push(`не&nbsp;прочитались: ${bad}`);
+  toast(parts.join(' · ') + (full ? '<br>Место в&nbsp;браузере закончилось&nbsp;— остальные файлы не&nbsp;поместились.' : ''), 9000);
+}
+
+// Safari (and every browser on iPhone/iPad — all are Safari inside) may wipe a site's data after about a week without visits.
+// Said once, when the first file is in the library; not in the app and not when opened from the home screen (that copy is kept).
+function isSafariLike() {
+  const ua = navigator.userAgent;
+  const ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  return ios || (/Safari\//.test(ua) && !/Chrome|Chromium|CriOS|Edg|OPR|Firefox|FxiOS|Android/.test(ua));
+}
+function safariNote() {
+  if (LIB.isApp || !games.length || !isSafariLike()) return;
+  if (navigator.standalone || matchMedia('(display-mode: standalone)').matches) return;
+  const d = $('dlg'); if (d.open) return;   // another window is open: say it next time
+  try { if (localStorage.getItem('ee-safari-note')) return; localStorage.setItem('ee-safari-note', '1'); } catch (e) { return; }
+  d.innerHTML = `<h2>Сохраните библиотеку в&nbsp;файл</h2><p class="muted" style="margin:0">Safari может стереть данные сайта, если им не&nbsp;пользоваться около недели&nbsp;— вместе с&nbsp;файлами, обложками и&nbsp;сохранениями. Сохраните библиотеку в&nbsp;файл: это можно сделать в&nbsp;любой момент в&nbsp;Настройках, раздел «Место».</p>
+    <div class="row"><button class="btn pri" style="flex:1" id="dYes">${ic('save', 18)}Сохранить сейчас</button><button class="btn" id="dNo">Понятно</button></div>`;
+  $('dNo').onclick = () => d.close();
+  $('dYes').onclick = () => { d.close(); location.hash = '#settings'; setTimeout(() => $('libSave') && $('libSave').click(), 400); };
+  d.showModal();
+}
+
 // «Сообщить о проблеме» (report.js): the file open on screen goes with the report (the person can untick it)
 REPORT.ctx = () => { const m = location.hash.match(/^#(?:game|launch)\/(.+)/); const g = m && games.find(x => x.id === decodeURIComponent(m[1]));
   return g ? { title: g.title, name: g.name, sys: g.sys } : null; };
