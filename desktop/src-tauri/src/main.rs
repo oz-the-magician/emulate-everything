@@ -437,6 +437,19 @@ async fn win_fullscreen(app: tauri::AppHandle, on: bool) {
     if let Some(w) = app.get_webview_window("main") { let _ = w.set_fullscreen(on); }
 }
 
+// «Сообщить о проблеме»: open the prepared GitHub issue page in the person's own browser (only pages of our repository)
+#[tauri::command]
+fn open_report(url: String) -> Result<(), String> {
+    if !url.starts_with("https://github.com/oz-the-magician/emulate-everything/issues/new?") { return Err("bad url".into()); }
+    #[cfg(target_os = "macos")]
+    let r = std::process::Command::new("open").arg(&url).spawn();
+    #[cfg(target_os = "windows")]
+    let r = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", &url]).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let r = std::process::Command::new("xdg-open").arg(&url).spawn();
+    r.map(|_| ()).map_err(|e| e.to_string())
+}
+
 // A note from the game page into the engine log
 #[tauri::command]
 async fn core_log(text: String) { if let Ok(r) = root() { retro::ensure_log(&r.join("engine-log.txt")); } retro::page_note(&text); }
@@ -698,7 +711,7 @@ fn main() {
         }).build())
         .invoke_handler(tauri::generate_handler![lib_root, read_text, write_text, write_bytes, trash, reveal, take_opened, read_external, launch_native, extract_game,
             core_start, core_frame, core_input, core_pause, core_stop, core_status, core_log, win_fullscreen,
-            win_prepare, win_exes, win_size, win_run, win_kill, win_unpack, win_inspect, mac_open])
+            win_prepare, win_exes, win_size, win_run, win_kill, win_unpack, win_inspect, mac_open, open_report])
         .build(tauri::generate_context!())
         .expect("error while running Emulate Everything");
     #[allow(unused_variables)]

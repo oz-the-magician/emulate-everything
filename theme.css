@@ -194,3 +194,6 @@ dialog h2{font-weight:400}
 .btn[data-st=none],.btn[data-st=err]{opacity:1;color:var(--muted);cursor:default}
 /* the two buttons in an empty cover frame: always one under the other, both as wide as the wider one */
 .cvbtns{display:inline-grid;grid-template-columns:1fr;gap:8px}
+
+/* a link inside a notice (e.g. «Сообщить о проблеме») stays clickable while the notice itself lets clicks through */
+#toast a{pointer-events:auto;color:inherit}

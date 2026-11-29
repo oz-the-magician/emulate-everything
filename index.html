@@ -25,6 +25,7 @@
 <script src="icons.js"></script>
 <script src="library.js"></script>
 <script src="covers.js"></script>
+<script src="report.js"></script>
 </head>
 <body>
 <header class="bar">
@@ -94,7 +95,7 @@ function renderHome() {
       <div><div class="num">1</div><b>Бросьте файл</b><span class="muted" style="font-size:13px">Ром, образ диска или архив zip, RAR, 7z.</span></div>
       <div><div class="num">2</div><b>Мы узнаём систему</b><span class="muted" style="font-size:13px">Сами, по&nbsp;содержимому файла.</span></div>
       <div><div class="num">3</div><b>Пользуйтесь</b><span class="muted" style="font-size:13px">Клавиатура, геймпад или экранные кнопки.</span></div></div>
-    <p class="muted" style="font-size:14px;margin:0"><a class="lnk" href="#about">Что работает, а&nbsp;что пока нет&nbsp;→</a></p>
+    <p class="muted" style="font-size:14px;margin:0"><a class="lnk" href="#about">Что работает, а&nbsp;что пока нет&nbsp;→</a><span class="muted">&nbsp;&nbsp;·&nbsp;&nbsp;</span><a class="lnk" href="#" data-report data-where="главная">Сообщить о&nbsp;проблеме</a></p>
     ${LIB.isApp ? '' : '<div class="note"><span style="flex:1;font-weight:500;font-size:14px">Файлы для Windows, PlayStation&nbsp;2 и&nbsp;PSP будут запускаться в&nbsp;приложении для Mac и&nbsp;Windows.</span><button class="btn" disabled style="opacity:.5">Приложение скоро</button></div>'}
   </div>`;
 }
@@ -261,11 +262,15 @@ async function renderSettings() {
   const pct = est.quota ? Math.max(1, Math.round(total / est.quota * 100)) : 0;
   const keys = [['Крестовина', '↑ · ← · ↓ · →'], ['B · A (NES, Game Boy)', 'Z · X'], ['A · B · C (Mega Drive)', 'Z · X · C'], ['X · Y · Z (Mega Drive)', 'A · S · D'], ['L · R', 'Q · E'], ['Select', 'V'], ['Start', 'Enter']];
   $('view').innerHTML = `<div class="detail settings">
-    <section><h1>Управление</h1>
+    <div class="scol"><section><h1>Управление</h1>
       <div class="gp" id="gp">${ic('gamepad-2', 24)}<div><b id="gpName">Геймпад не&nbsp;найден</b><div class="muted" style="font-size:12px" id="gpHint">Подключите геймпад и&nbsp;нажмите на&nbsp;нём любую кнопку</div></div><span id="gpOk"></span></div>
       <p class="label" style="margin-top:8px">Клавиши по&nbsp;умолчанию (раскладка «Классика»)</p>
       <div class="facts keys">${keys.map(([a, b]) => `<span>${a}</span><b>${b.split(' · ').map(k => `<kbd>${k}</kbd>`).join(' ')}</b>`).join('')}</div>
       <p class="muted" style="font-size:12px">Свою раскладку или&nbsp;свои клавиши можно выбрать для&nbsp;каждого файла&nbsp;— на&nbsp;его странице в&nbsp;библиотеке. Пока файл запущен, кнопки нарисованы по&nbsp;бокам экрана&nbsp;— на&nbsp;телефоне их&nbsp;можно нажимать пальцем.</p></section>
+    <section><h1>Нашли ошибку?</h1>
+      <p class="muted" style="font-size:12px;margin:0">Опишите, что случилось. К&nbsp;описанию добавятся версия, браузер и&nbsp;система, название файла и&nbsp;последние строки журнала&nbsp;— всё это видно в&nbsp;окне до&nbsp;отправки. Почта, имя и&nbsp;сами файлы не&nbsp;отправляются.</p>
+      <div><button class="btn" type="button" data-report data-where="Настройки">${ic('message-square-warning', 18)}Сообщить о&nbsp;проблеме</button></div>
+    </section></div>
     <div class="scol">
     <section><h1>Оформление</h1>
       <div class="seg theme-seg">${[['auto','Авто','sun-moon'],['dark','Тёмная','moon'],['light','Светлая','sun']].map(([v,n,i]) => `<button type="button" data-theme-pick="${v}" class="${themeChoice() === v ? 'on' : ''}">${ic(i, 16)}${n}</button>`).join('')}</div>
@@ -294,7 +299,7 @@ async function renderSettings() {
       COVERS.queue(g, null, r => { n++; found += r === 'found'; err += r === 'error';
         if (n < list.length) { b.innerHTML = `<span class="spin" style="display:inline-flex">${ic('loader-circle', 18)}</span>Ищу обложки: ${n} из&nbsp;${list.length}`; return; }
         b.disabled = false; b.innerHTML = ic('search', 18) + 'Найти обложки для&nbsp;всей библиотеки';
-        toast(err === list.length ? 'Не&nbsp;получилось связаться с&nbsp;базой обложек. Проверьте интернет.'
+        toast(err === list.length ? 'Не&nbsp;получилось связаться с&nbsp;базой обложек. Проверьте интернет. <a class="lnk" href="#" data-report data-where="Настройки: поиск обложек для всей библиотеки — нет связи">Сообщить о&nbsp;проблеме</a>'
           : `Нашлось обложек: ${found} из&nbsp;${list.length}` + (err ? ` · ещё ${err}&nbsp;— нет связи, попробуйте позже` : '')); refresh(); }, true); }
     b.innerHTML = `<span class="spin" style="display:inline-flex">${ic('loader-circle', 18)}</span>Ищу обложки: 0 из&nbsp;${list.length}`;
   };
@@ -826,7 +831,7 @@ if (LIB.isApp) window.__TAURI__.event.listen('win-closed', async e => {
   winPhase = null;
   // closed without ever showing a window: say so plainly, with what the program printed last
   // технические строки Wine (pl.err) только в журнале: в сообщении они выглядят как причина, хотя часто это шум
-  if (wasRun && !pl.shown) winState(`Программа закрылась, не&nbsp;открыв окно${pl.code ? ' (код ' + pl.code + ')' : ''}.<br>Подробности&nbsp;— в&nbsp;журнале engine-log.txt.`, true);
+  if (wasRun && !pl.shown) winState(`Программа закрылась, не&nbsp;открыв окно${pl.code ? ' (код ' + pl.code + ')' : ''}.<br>Подробности&nbsp;— в&nbsp;журнале engine-log.txt. <a class="lnk" href="#" data-report data-where="Windows: программа закрылась, не открыв окно">Сообщить о&nbsp;проблеме</a>`, true);
   const g = games.find(x => x.id === id);
   if (g) await winUpdateSize(g);
   if (done) done(pl);
@@ -851,6 +856,9 @@ document.addEventListener('wheel', e => {
   e.preventDefault();
   el.scrollLeft += d;
 }, { passive: false });
+// «Сообщить о проблеме» (report.js): the file open on screen goes with the report (the person can untick it)
+REPORT.ctx = () => { const m = location.hash.match(/^#(?:game|launch)\/(.+)/); const g = m && games.find(x => x.id === decodeURIComponent(m[1]));
+  return g ? { title: g.title, name: g.name, sys: g.sys } : null; };
 function toast(t, ms = 5000) { let d = $('toast'); if (!d) { d = document.createElement('div'); d.id = 'toast'; document.body.append(d); }
   d.innerHTML = t; d.classList.add('on'); clearTimeout(d.tm); d.tm = setTimeout(() => d.classList.remove('on'), ms); }
 function confirmDlg(title, text, ok, fn) {
