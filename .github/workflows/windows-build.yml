@@ -1,0 +1,95 @@
+# Builds the Windows version of the desktop app in GitHub's cloud and keeps it as a portable zip:
+# unpack it anywhere and double-click «Emulate Everything.exe» — nothing is installed.
+# Starts by itself after each push to main that touches the app or the site, or by hand:
+# Actions → «Windows build» → «Run workflow».
+name: Windows build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'desktop/**'
+      - '*.html'
+      - '*.js'
+      - '*.css'
+      - 'engines/**'
+      - 'fonts/**'
+      - '.github/workflows/windows-build.yml'
+
+# the build may put its zip on the repository's «windows-test» pre-release page
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+
+      # the same as `npm run sync` on the Mac: the site goes into desktop/www (rsync isn't on Windows runners)
+      - name: Copy the site into the app
+        shell: bash
+        run: |
+          mkdir -p desktop/www desktop/engines-native
+          tar --exclude=./.git --exclude=./.github --exclude=./desktop --exclude=./README.md --exclude=./.nojekyll \
+              --exclude=./serve.py --exclude=./_to_delete --exclude=./tests -cf - . | tar -xf - -C desktop/www
+          ls desktop/www
+
+      - name: Install the Tauri tools
+        working-directory: desktop
+        run: npm ci
+
+      - name: Build the app
+        working-directory: desktop
+        run: npx tauri build --no-bundle
+
+      - name: Make the portable folder
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem desktop/src-tauri/target/release -Filter *.exe | Select-Object -First 1
+          if (-not $exe) { throw "no .exe was built" }
+          $out = "portable/Emulate Everything"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          Copy-Item $exe.FullName "$out/Emulate Everything.exe"
+          $note = @(
+            "Emulate Everything for Windows - test build $env:GITHUB_RUN_NUMBER ($($env:GITHUB_SHA.Substring(0,7)))",
+            "",
+            "Unpack the folder anywhere and double-click «Emulate Everything.exe». Nothing is installed.",
+            "The library lives in Documents\Emulate Everything (the same folder for every build).",
+            "Needs Microsoft Edge WebView2 (always present in Windows 11, usually in Windows 10).",
+            "",
+            "Распакуйте папку куда угодно и откройте «Emulate Everything.exe» двойным щелчком. Ничего не устанавливается.",
+            "Библиотека лежит в «Документы\Emulate Everything» (одна и та же для всех сборок).",
+            "Нужен Microsoft Edge WebView2 (в Windows 11 есть всегда, в Windows 10 почти всегда)."
+          )
+          Set-Content -Path "$out/README.txt" -Value $note -Encoding utf8
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Emulate-Everything-Windows-portable-${{ github.run_number }}
+          path: portable
+          retention-days: 3
+
+      # one fixed address for the newest build (replaced each time):
+      # github.com/oz-the-magician/emulate-everything/releases/download/windows-test/Emulate-Everything-Windows.zip
+      - name: Put the zip on the «windows-test» page
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd portable && 7z a -tzip ../Emulate-Everything-Windows.zip "Emulate Everything")
+          gh release view windows-test >/dev/null 2>&1 || \
+            gh release create windows-test --prerelease --title "Windows test build" --notes "Newest test build of the Windows app."
+          gh release upload windows-test Emulate-Everything-Windows.zip --clobber
+          gh release edit windows-test --notes "Newest test build of the Windows app: build ${GITHUB_RUN_NUMBER}, commit ${GITHUB_SHA::7}."

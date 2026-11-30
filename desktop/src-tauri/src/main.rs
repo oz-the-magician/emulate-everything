@@ -721,7 +721,10 @@ fn main() {
         if matches!(event, tauri::RunEvent::Exit | tauri::RunEvent::ExitRequested { .. })
             && retro::shared().running.load(std::sync::atomic::Ordering::SeqCst) {
             retro::stop();
-            if retro::shared().running.load(std::sync::atomic::Ordering::SeqCst) { unsafe { libc::_exit(0); } }
+            if retro::shared().running.load(std::sync::atomic::Ordering::SeqCst) {
+                #[cfg(unix)] unsafe { libc::_exit(0); }
+                #[cfg(not(unix))] std::process::exit(0);
+            }
         }
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         if let tauri::RunEvent::Opened { urls } = event {

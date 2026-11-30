@@ -187,13 +187,13 @@ fn core_library(path: &std::path::Path) -> Result<&'static libloading::Library, 
 // ---------- engine log: Documents/Emulate Everything/engine-log.txt ----------
 // Notes about what the engine is doing, the core's own warnings and the reason of a crash.
 // Started fresh for every game, so after a crash the last lines show where it happened.
+#[cfg(unix)]
 static LOG_FD: AtomicI32 = AtomicI32::new(-1);
 
 /// Opens the log for one more launch. The file keeps the history of earlier launches (about the
 /// last 2 MB), each launch starts with a header line: time, engine, game.
 pub fn log_open(path: &std::path::Path, header: &str) {
     LAST_ERR.lock().unwrap().clear();
-    use std::os::fd::IntoRawFd;
     // keep the file small: when it grows past 2 MB, only its last 1.5 MB stay
     if let Ok(meta) = std::fs::metadata(path) {
         if meta.len() > 2 << 20 {
@@ -204,10 +204,7 @@ pub fn log_open(path: &std::path::Path, header: &str) {
             }
         }
     }
-    if let Ok(f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-        let old = LOG_FD.swap(f.into_raw_fd(), Ordering::SeqCst);
-        if old >= 0 { unsafe { libc::close(old); } }
-    }
+    if let Ok(f) = std::fs::OpenOptions::new().create(true).append(true).open(path) { log_set_file(f); }
     *LOG_T0.lock().unwrap() = Some(Instant::now());
     raw_line(&format!("\n===== {} · {header} =====\n", now_text()));
     capture_output();
@@ -246,19 +243,49 @@ extern "C" fn on_crash(sig: i32) {
 }
 
 static LOG_T0: Mutex<Option<Instant>> = Mutex::new(None);
+#[cfg(unix)]
 static ORIG_ERR: AtomicI32 = AtomicI32::new(-1); // the app's real error output (before capture_output)
 
+// The log file itself. On Mac/Linux it is a raw file number, so even the crash handler (which may only
+// make the simplest calls) can still write its last line. On Windows it is an ordinary file under a lock.
+#[cfg(unix)]
+fn log_set_file(f: std::fs::File) {
+    use std::os::fd::IntoRawFd;
+    let old = LOG_FD.swap(f.into_raw_fd(), Ordering::SeqCst);
+    if old >= 0 { unsafe { libc::close(old); } }
+}
+#[cfg(unix)]
+fn log_is_open() -> bool { LOG_FD.load(Ordering::SeqCst) >= 0 }
+#[cfg(unix)]
 fn raw_line(line: &str) {
     let fd = LOG_FD.load(Ordering::SeqCst);
     if fd >= 0 { unsafe { libc::write(fd, line.as_ptr() as *const c_void, line.len()); } }
 }
+/// The same line also goes to the app's real error output (seen when it is started from a terminal)
+#[cfg(unix)]
+fn echo_err(text: &str) {
+    let e = ORIG_ERR.load(Ordering::SeqCst);
+    let e = if e >= 0 { e } else { 2 };
+    unsafe { libc::write(e, text.as_ptr() as *const c_void, text.len()); }
+}
+
+#[cfg(not(unix))]
+static LOG_FILE: Mutex<Option<std::fs::File>> = Mutex::new(None);
+#[cfg(not(unix))]
+fn log_set_file(f: std::fs::File) { *LOG_FILE.lock().unwrap() = Some(f); }
+#[cfg(not(unix))]
+fn log_is_open() -> bool { LOG_FILE.lock().unwrap().is_some() }
+#[cfg(not(unix))]
+fn raw_line(line: &str) {
+    use std::io::Write;
+    if let Some(f) = LOG_FILE.lock().unwrap().as_mut() { let _ = f.write_all(line.as_bytes()); }
+}
+#[cfg(not(unix))]
+fn echo_err(text: &str) { use std::io::Write; let _ = std::io::stderr().write_all(text.as_bytes()); }
 
 /// One line of the log, with seconds since this launch started.
 fn log_line(text: &str) {
-    let e = ORIG_ERR.load(Ordering::SeqCst);
-    let e = if e >= 0 { e } else { 2 };
-    let echo = format!("{text}\n");
-    unsafe { libc::write(e, echo.as_ptr() as *const c_void, echo.len()); }
+    echo_err(&format!("{text}\n"));
     let t = LOG_T0.lock().unwrap().map(|t| t.elapsed().as_secs_f64()).unwrap_or(0.0);
     raw_line(&format!("{t:8.2}s {text}\n"));
 }
@@ -267,13 +294,14 @@ fn log_line(text: &str) {
 pub fn page_note(text: &str) { log_line(&format!("[экран] {text}")); }
 /// A line from the Wine side into the engine log
 /// Opens the engine log if nothing has opened it yet in this run (notes from the page come before any game)
-pub fn ensure_log(path: &std::path::Path) { if LOG_FD.load(Ordering::SeqCst) < 0 { log_open(path, "приложение"); } }
+pub fn ensure_log(path: &std::path::Path) { if !log_is_open() { log_open(path, "приложение"); } }
 /// The last error-looking line programs printed since the last log_open (shown to the user when a program quits at once)
 static LAST_ERR: Mutex<String> = Mutex::new(String::new());
 pub fn last_err() -> String { LAST_ERR.lock().unwrap().clone() }
 pub fn wine_note(text: &str) { log_line(&format!("[wine] {text}")); }
 
 /// Local date and time for the launch header.
+#[cfg(unix)]
 fn now_text() -> String {
     unsafe {
         let t = libc::time(std::ptr::null_mut());
@@ -282,9 +310,23 @@ fn now_text() -> String {
         format!("{:04}-{:02}-{:02} {:02}:{:02}:{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec)
     }
 }
+#[cfg(windows)]
+fn now_text() -> String {
+    #[repr(C)]
+    #[derive(Default)]
+    struct SystemTime { year: u16, month: u16, weekday: u16, day: u16, hour: u16, minute: u16, second: u16, ms: u16 }
+    #[link(name = "kernel32")]
+    extern "system" { fn GetLocalTime(t: *mut SystemTime); }
+    let mut t = SystemTime::default();
+    unsafe { GetLocalTime(&mut t); }
+    format!("{:04}-{:02}-{:02} {:02}:{:02}:{:02}", t.year, t.month, t.day, t.hour, t.minute, t.second)
+}
 
 /// Everything engines print on their own (not through our log channel) also goes to the log:
 /// the app's standard output and error output are redirected into a pipe that is read line by line.
+#[cfg(not(unix))]
+fn capture_output() {}
+#[cfg(unix)]
 fn capture_output() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| unsafe {

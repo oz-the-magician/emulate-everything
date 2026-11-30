@@ -135,6 +135,7 @@ function fmtDate(t) { return t ? new Date(t).toLocaleString('ru-RU', { day: 'num
 function renderGame(id) {
   const g = games.find(x => x.id === id);
   if (!g) { location.hash = '#library'; return; }
+  if (isWinApp() && launchSys(g)) { renderSoon(g); return; }
   if (LIB.isApp && g.sys === 'Mac') { renderMacLaunch(g); return; }
   if (LIB.isApp && isWinSys(g.sys)) { renderWinLaunch(g); return; }
   if (LIB.isApp && CORE_ENGINES[launchSys(g)]) { renderLaunch(id); return; }
@@ -155,6 +156,17 @@ function renderGame(id) {
   if ($('dCont')) $('dCont').onclick = () => open(g.id, true);
   if ($('dCompat')) $('dCompat').onchange = e => LIB.patch(g.id, { compat: e.target.checked });
 }
+// The app on Windows (first test builds): consoles and DOS already work there; PSP, PS2 and Windows programs come next
+function isWinApp() { return LIB.isApp && /Win/i.test(navigator.platform || navigator.userAgent); }
+function fileMgr() { return isWinApp() ? 'Проводнике' : 'Finder'; }
+function renderSoon(g) {
+  $('view').innerHTML = cardShell(g, {
+    sub: g.sys || 'Система определится при&nbsp;первом запуске',
+    acts: `<button class="btn pri big" disabled style="opacity:.5">${ic('play', 20)}Запустить</button>`,
+    after: `<p class="muted">В&nbsp;версии для&nbsp;Windows такие файлы пока не&nbsp;запускаются&nbsp;— это следующие шаги. На&nbsp;Mac они уже работают.</p>`,
+    line: notePanel('Управление', 'monitor-check', 'Скоро в&nbsp;версии для&nbsp;Windows') });
+  bindCard(g);
+}
 // The common frame of the file screen
 function cardShell(g, o) {
   const u = coverURL(g);
@@ -170,7 +182,7 @@ function cardShell(g, o) {
         <div class="acts" style="align-items:center">${o.acts}</div>
         ${o.after || ''}
         <p class="muted facts1">${facts.join(' · ')}</p>
-        <div class="acts sm">${LIB.isApp ? `<button class="btn" id="dReveal">Показать в&nbsp;Finder</button>` : ''}<button class="btn dsec" data-del="${encodeURIComponent(g.id)}">${ic('trash-2', 18)}Удалить из&nbsp;библиотеки</button></div>
+        <div class="acts sm">${LIB.isApp ? `<button class="btn" id="dReveal">Показать в&nbsp;${fileMgr()}</button>` : ''}<button class="btn dsec" data-del="${encodeURIComponent(g.id)}">${ic('trash-2', 18)}Удалить из&nbsp;библиотеки</button></div>
       </div></div>
     ${o.line}
   </div>`;
@@ -286,7 +298,7 @@ async function renderSettings() {
       <div class="facts"><span class="muted">Занято библиотекой</span><b>${fmtSize(total)}</b></div>
       <div class="meter"><i style="width:${pct}%"></i></div>
       <div class="facts"><span class="muted">Ещё можно занять</span><b>${free != null ? '≈ ' + fmtSize(free) : 'неизвестно'}</b>
-        <span class="muted">Где хранится</span><b>${LIB.isApp ? 'Документы → Emulate Everything' : 'В&nbsp;этом браузере, на&nbsp;этом устройстве'}</b></div>${LIB.isApp ? '<div><button class="btn" id="revealAll">Показать в&nbsp;Finder</button></div>' : ''}
+        <span class="muted">Где хранится</span><b>${LIB.isApp ? 'Документы → Emulate Everything' : 'В&nbsp;этом браузере, на&nbsp;этом устройстве'}</b></div>${LIB.isApp ? '<div><button class="btn" id="revealAll">Показать в&nbsp;' + fileMgr() + '</button></div>' : ''}
       <p class="muted" style="font-size:12px">${LIB.isApp ? 'Это обычная папка: файлы, обложки и&nbsp;сохранения лежат в&nbsp;ней файлами. Удалённое попадает в&nbsp;Корзину.' : 'Файлы не&nbsp;отправляются в&nbsp;интернет. Если очистить данные браузера, библиотека пропадёт.'}</p>${LIB.isApp ? '' : `
       <div style="display:inline-grid;gap:10px;align-self:flex-start"><button class="btn" type="button" id="libSave" ${games.length ? '' : 'disabled'}>${ic('save', 18)}Сохранить в&nbsp;файл</button><button class="btn" type="button" id="libLoad">${ic('upload', 18)}Восстановить из&nbsp;файла</button></div>
       <p class="muted" style="font-size:12px;margin:0">Один zip-файл с&nbsp;файлами, обложками и&nbsp;сохранениями&nbsp;— чтобы перенести библиотеку в&nbsp;другой браузер или&nbsp;на&nbsp;другое устройство либо не&nbsp;потерять её. При&nbsp;восстановлении файлы добавляются к&nbsp;библиотеке, повторы пропускаются. ${DOS_NOTE}</p>`}
