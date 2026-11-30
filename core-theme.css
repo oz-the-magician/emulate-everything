@@ -1,4 +1,4 @@
-/* Dark theme for the built-in engine screen (core-player.html): pause menu, hints strip, messages */
+/* Built-in engine screen, both themes (core-player.html): pause menu, hints strip, messages */
 body{font-family:Onest,system-ui,sans-serif}
 #pause{background:radial-gradient(40% 40% at 50% 0%,color-mix(in srgb,var(--glow-teal) 25%,transparent),color-mix(in srgb,var(--glow-teal) 0%,transparent) 70%),var(--scrim)}
 .box{background:color-mix(in srgb,var(--surface) 92%,transparent);color:var(--ink);border:1px solid var(--line);border-radius:28px;box-shadow:var(--shadow-overlay)}

@@ -5,7 +5,7 @@
 <title>Emulate Everything</title>
 <style>
   /* Desktop app only ("path B"): the engine draws right here, inside our own window */
-  html, body { margin: 0; height: 100%; background: var(--screen); overflow: hidden; cursor: none}
+  html, body { margin: 0; height: 100%; background: var(--around-game); overflow: hidden; cursor: none}
   body { font: 500 14px Inter, system-ui, sans-serif; -webkit-font-smoothing: antialiased}
   #scr { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); image-rendering: auto}
   #msg { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; text-align: center; padding: 40px; cursor: default}
@@ -37,6 +37,7 @@
 <link rel="icon" href="favicon-32.png" type="image/png" sizes="32x32">
 <link rel="icon" href="favicon-16.png" type="image/png" sizes="16x16">
 <link rel="stylesheet" href="palette.css">
+<script>/* theme before the first paint — the game screens follow the theme chosen on the main screens (Авто / Тёмная / Светлая) */(function(){function t(){try{const c=localStorage.getItem('ee-theme')||'auto';document.documentElement.dataset.theme=c==='auto'?(matchMedia('(prefers-color-scheme: light)').matches?'light':'dark'):c}catch(e){}}t();try{matchMedia('(prefers-color-scheme: light)').addEventListener('change',t);addEventListener('storage',e=>{if(e.key==='ee-theme')t()})}catch(e){}})()</script>
 <link rel="stylesheet" href="fonts.css">
 <link rel="stylesheet" href="core-theme.css">
 <link rel="stylesheet" href="ui.css">

@@ -15,6 +15,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Emulate">
 <meta name="theme-color" content="#121314">
+<script>/* theme before the first paint — the game screens follow the theme chosen on the main screens (Авто / Тёмная / Светлая) */(function(){function t(){try{const c=localStorage.getItem('ee-theme')||'auto';document.documentElement.dataset.theme=c==='auto'?(matchMedia('(prefers-color-scheme: light)').matches?'light':'dark'):c}catch(e){}}t();try{matchMedia('(prefers-color-scheme: light)').addEventListener('change',t);addEventListener('storage',e=>{if(e.key==='ee-theme')t()})}catch(e){}})()</script>
 
 <script src="engines/jszip/jszip.min.js"></script><!-- our own copy (JSZip 3.10.1, MIT) — opens zip archives; works offline -->
 <style>
@@ -106,7 +107,7 @@
   /* ---- на весь экран: только картинка в исходных пропорциях + линия клавиш внизу (F1), как у PSP/PS2 ---- */
   #aFull{display:none}
   body.full #gTop,body.full .side,body.full #gHint{display:none!important}
-  body.full #stage{background:var(--screen)!important}
+  body.full #stage{background:var(--around-game)!important}
   body.full #playArea{padding:0!important;gap:0!important}
   body.full #center{gap:0}
   body.full #gameBox{cursor:none}
@@ -126,6 +127,7 @@
 <link rel="stylesheet" href="fonts.css">
 <link rel="stylesheet" href="player-theme.css">
 <link rel="stylesheet" href="ui.css">
+<script>/* phone status bar follows the theme */try{const m=document.querySelector('meta[name=theme-color]');const f=()=>{m.content=getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()};f();new MutationObserver(f).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']})}catch(e){}</script>
 </head>
 <body>
 <div class="wrap" id="ui">
@@ -506,7 +508,7 @@ async function play() {
       window.EJS_gameUrl = (sys.core!=='psx') ? new File([gameBlob], picked.name.split('/').pop()) : url;
       window.EJS_gameName = picked.name.replace(/\.[^.]+$/,'');
       window.EJS_pathtodata = EJS_DATA;
-      window.EJS_color = getComputedStyle(document.documentElement).getPropertyValue('--surface').trim(); window.EJS_startOnLoaded = true; window.EJS_VirtualGamepadSettings = [];
+      window.EJS_color = getComputedStyle(document.documentElement).getPropertyValue('--engine-menu').trim(); window.EJS_startOnLoaded = true; window.EJS_VirtualGamepadSettings = [];
       if (sys.core === 'dosbox_pure') { window.EJS_threads = true;
         if (!window.crossOriginIsolated) dlog('DOS не запустится: сервер запущен без нужных заголовков. Остановите его и запустите командой python3 serve.py', 'err'); }
       window.EJS_ready = () => dlog('EmulatorJS: интерфейс готов', 'ok');
