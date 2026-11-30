@@ -724,18 +724,41 @@ $('dbgCopy').onclick = async () => { try { await navigator.clipboard.writeText(D
 // ---------- связь с библиотекой ----------
 const LIB_ID = new URLSearchParams(location.search).get('id');
 if (LIB_ID) document.body.classList.add('lib');
+// While a file comes from the library (a CD is hundreds of megabytes): a plaque with a bar instead of an empty screen
+function loadPlaque(text, part) {
+  let el = $('loadPlq');
+  if (text == null) { if (el) el.remove(); return; }
+  if (!el) { el = document.createElement('div'); el.id = 'loadPlq';
+    el.style.cssText = 'position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:var(--bg);color:var(--ink);font-size:16px;z-index:50';
+    el.innerHTML = '<div id="loadTxt"></div><div style="width:320px;max-width:70vw;height:6px;border-radius:3px;background:var(--fill);overflow:hidden"><i id="loadBar" style="display:block;height:100%;width:0;background:var(--copper);transition:width .2s"></i></div>';
+    document.body.appendChild(el); }
+  $('loadTxt').textContent = text;
+  $('loadBar').style.width = part == null ? '100%' : Math.round(part * 100) + '%';
+  $('loadBar').style.opacity = part == null ? '.35' : '1';
+}
+const appNote = t => { try { LIB.isApp && window.__TAURI__.core.invoke('core_log', { text: t }); } catch (e) {} };
 if (LIB_ID) (async () => {
-  const it = await LIB.get(LIB_ID);
+  $('ui').style.visibility = 'hidden';
+  const t0 = performance.now(); let shown = 0;
+  loadPlaque('Открываю файл…');
+  const it = await LIB.get(LIB_ID, (got, total) => {
+    if (got - shown < 4 << 20 && got !== total) return; shown = got;   // a few updates per second are enough
+    const mb = Math.round(got / 1048576);
+    loadPlaque(total ? 'Загружаю файл… ' + Math.floor(got / total * 100) + ' % (' + mb + ' из ' + Math.round(total / 1048576) + ' МБ)' : 'Загружаю файл… ' + mb + ' МБ', total ? got / total : null);
+  });
   if (!it) { location.href = 'index.html#library'; return; }
+  const sec = ((performance.now() - t0) / 1000).toFixed(1);
+  dlog('Файл получен из библиотеки: ' + Math.round(it.blob.size / 1048576) + ' МБ за ' + sec + ' с'); appNote('файл получен: ' + it.name + ' · ' + Math.round(it.blob.size / 1048576) + ' МБ за ' + sec + ' с');
   PADIT = it;
   document.title = it.title + ' — Emulate Everything';
-  $('ui').style.visibility = 'hidden';
   if (new URLSearchParams(location.search).get('compat')) $('compat').checked = true;
+  loadPlaque(it.blob.size > 64 << 20 ? 'Готовлю «' + it.title + '»…' : null);
   await handle(new File([it.blob], it.name));
+  loadPlaque(null);
   // система известна — сразу запускаем, без второго экрана; иначе показываем выбор системы
   if (picked && picked.sys && $('play').style.display !== 'none') $('play').click();
   $('ui').style.visibility = '';
-})();
+})().catch(e => { loadPlaque(null); $('ui').style.visibility = ''; dlog('Не получилось открыть файл из библиотеки: ' + (e && e.message || e), 'err'); appNote('не получилось открыть файл: ' + (e && e.message || e)); });
 // ---------- пауза и сохранения ----------
 let paused = false;
 function lbl(b, t) { b.querySelector('span').textContent = t; b.title = t; }

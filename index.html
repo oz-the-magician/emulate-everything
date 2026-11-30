@@ -1002,9 +1002,10 @@ function heavyDialog(f, h) {
 // Desktop app: archives with disc images are unpacked into the Games folder, the archive goes to the Trash
 async function unpackInApp(item, h) {
   if (!h.archive) return null;
-  if (!h.onlyPs2) toast('Распаковываю архив…'); else toast('Проверяю диск в&nbsp;архиве…');
+  if (!h.onlyPs2 && !h.disc) toast('Распаковываю архив…'); else toast('Распаковываю диск из&nbsp;архива…');
   try {
-    const r = await window.__TAURI__.core.invoke('extract_game', { rel: item.gameFile, onlyPs2: !!h.onlyPs2 });
+    const r = await window.__TAURI__.core.invoke('extract_game', { rel: item.gameFile, onlyPs2: !!h.onlyPs2, disc: !!h.disc });
+    if (r.none) return null;                     // no disc image inside: the archive stays as it was
     if (h.onlyPs2 && r.sys !== 'PS2') return null; // not a PS2 disc: the archive stays as it was
     const it = await LIB.patch(item.id, { gameFile: r.rel, size: r.size, sys: r.sys || h.sys, name: r.rel.split('/').pop() });
     toast('Готово: архив распакован.');
@@ -1072,9 +1073,16 @@ async function addFilesInner(files) {
       if (!LIB.isApp) { infoDialog('Это программа для&nbsp;Windows', `«${f.name}» запускается в&nbsp;бесплатном приложении Emulate Everything для&nbsp;Mac. В&nbsp;браузере Windows-программы работают слишком медленно, поэтому здесь её не&nbsp;сохраняем.`); continue; }
       kept.push({ f, h: null, win: true }); continue;
     }
+    // a .cue alone is only the table of contents of a disc: the disc itself is in the .bin file(s)
+    if (/\.cue$/i.test(f.name)) { infoDialog('Это только оглавление диска', `«${f.name}»&nbsp;— файл .cue, в&nbsp;нём лишь список дорожек. Сама игра лежит рядом, в&nbsp;файле .bin (иногда их несколько). Добавьте .bin&nbsp;— или сожмите .cue вместе с&nbsp;файлами .bin в&nbsp;один zip и&nbsp;добавьте его.`); continue; }
     let h = r && r.kind === 'heavy' ? r : null;
-    // app: a CD image inside an archive may be a PS2 CD — unpacked and checked inside (kept as is if it isn't)
-    if (!h && LIB.isApp && r && r.kind === 'cd-archive') h = { kind: 'heavy', sys: null, archive: true, onlyPs2: true };
+    // app: an archive with a CD/DVD image (PS1, Sega CD, PS2 …) is unpacked once, right now, into a ready disc —
+    // then every launch reads the disc directly instead of unpacking it in the window again (heavy for big CDs).
+    // A big archive the browser couldn't look into (7z) is tried too; with no disc inside it stays as it was.
+    if (LIB.isApp && h && h.archive && !h.sys) h = Object.assign({}, h, { disc: true });
+    if (LIB.isApp && h && h.archive && /Большой образ/.test(h.sys || '')) h = Object.assign({}, h, { sys: null, disc: true });
+    if (!h && LIB.isApp && r && r.kind === 'cd-archive') h = { kind: 'heavy', sys: null, archive: true, disc: true };
+    if (!h && LIB.isApp && !r && f.size >= 50 * 1024 * 1024 && await archKind(f)) h = { kind: 'heavy', sys: null, archive: true, disc: true };
     if (h && !LIB.isApp) { heavyDialog(f, h); continue; }
     kept.push({ f, h });
   }

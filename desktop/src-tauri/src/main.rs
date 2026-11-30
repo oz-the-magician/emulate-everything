@@ -275,15 +275,17 @@ fn show_overlay(app: &tauri::AppHandle, legend: &str) {
 // Unpacks an archive from the library (zip / 7z / rar) with the system's built-in `tar`
 // (bsdtar on macOS and Windows reads all three), keeps the biggest disc image, trashes the archive.
 #[tauri::command]
-fn extract_game(rel: String, only_ps2: Option<bool>) -> Result<serde_json::Value, String> {
+fn extract_game(rel: String, only_ps2: Option<bool>, disc: Option<bool>) -> Result<serde_json::Value, String> {
     let only_ps2 = only_ps2.unwrap_or(false);
+    // disc: an archive that may hold a CD/DVD game of any system — unpacked once, kept as a ready disc;
+    // if there is no disc image inside, everything is undone and the archive stays as it was
+    let disc = disc.unwrap_or(false);
     let arc = inside(&rel)?;
     let stem = arc.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "game".into());
     let dest_rel = format!("Файлы/{}", stem);
     let dest = inside(&dest_rel)?;
     std::fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
-    let out = std::process::Command::new("tar").arg("-xf").arg(&arc).arg("-C").arg(&dest).output().map_err(|e| e.to_string())?;
-    if !out.status.success() { return Err(String::from_utf8_lossy(&out.stderr).trim().to_string()); }
+    if let Err(e) = unpack_archive(&arc, &dest) { let _ = std::fs::remove_dir_all(&dest); return Err(e); }
     // find the biggest disc image inside
     fn walk(dir: &std::path::Path, best: &mut Option<(PathBuf, u64)>) {
         if let Ok(rd) = std::fs::read_dir(dir) { for e in rd.flatten() {
@@ -299,7 +301,11 @@ fn extract_game(rel: String, only_ps2: Option<bool>) -> Result<serde_json::Value
     let mut best = None; walk(&dest, &mut best);
     let (game, size) = match best {
         Some(b) => b,
-        None => { if only_ps2 { let _ = std::fs::remove_dir_all(&dest); } return Err("в архиве нет образа диска".into()); }
+        None => {
+            if only_ps2 || disc { let _ = std::fs::remove_dir_all(&dest); }
+            if disc { return Ok(serde_json::json!({ "none": true })); }
+            return Err("в архиве нет образа диска".into());
+        }
     };
     // PSP discs carry "PSP GAME" in the volume header at 0x8000
     let mut sys = serde_json::Value::Null;
@@ -316,10 +322,200 @@ fn extract_game(rel: String, only_ps2: Option<bool>) -> Result<serde_json::Value
         let _ = std::fs::remove_dir_all(&dest);
         return Ok(serde_json::json!({ "sys": sys }));
     }
+    // a CD game (PS1, Sega CD …): which file the engine gets
+    let (mut game, mut size) = (game, size);
+    if disc && sys != "PSP" && sys != "PS2" && has_programs(&dest) {
+        // programs next to the image (a DOS or Windows game with its CD): not a console disc — left as it was
+        let _ = std::fs::remove_dir_all(&dest);
+        return Ok(serde_json::json!({ "none": true }));
+    }
+    if disc && sys != "PSP" && sys != "PS2" {
+        if sys == "PS1" { sys = "PlayStation".into(); }
+        if sys.is_null() && is_sega_cd(&game) { sys = "Sega CD".into(); }
+        if let Some((cue, files, tracks)) = find_cue(&dest, &game) {
+            if files.len() == 1 && tracks <= 1 {
+                // one data track: the .bin alone is the whole disc
+                game = files[0].clone(); size = std::fs::metadata(&game).map(|m| m.len()).unwrap_or(size);
+            } else {
+                // several tracks (music on the disc): the .cue and its .bin files go together into one plain zip
+                let zpath = free_name(&inside("Файлы")?, &format!("{stem} (диск)"), "zip");
+                pack_stored(&cue, &files, &zpath)?;
+                let _ = std::fs::remove_dir_all(&dest);
+                size = std::fs::metadata(&zpath).map(|m| m.len()).unwrap_or(0);
+                game = zpath;
+            }
+        }
+    }
     let root = root()?;
     let game_rel = game.strip_prefix(&root).map_err(|e| e.to_string())?.to_string_lossy().replace('\\', "/");
     let _ = trash(rel);
     Ok(serde_json::json!({ "rel": game_rel, "size": size, "sys": sys }))
+}
+
+// Unpacks an archive (zip / 7z / rar / tar …) into a folder. Mac and Linux: the system's own `tar`.
+// Windows: its `tar` too, except 7z, which it can't open — that one is unpacked by our own code.
+fn unpack_archive(arc: &std::path::Path, dest: &std::path::Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::io::Read;
+        let mut head = [0u8; 6];
+        if let Ok(mut f) = std::fs::File::open(arc) { let _ = f.read(&mut head); }
+        if head == [0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C] {
+            return sevenz_rust2::decompress_file(arc, dest).map_err(|e| format!("7z: {e}"));
+        }
+    }
+    let mut cmd = std::process::Command::new("tar");
+    cmd.arg("-xf").arg(arc).arg("-C").arg(dest);
+    #[cfg(windows)]
+    { use std::os::windows::process::CommandExt; cmd.creation_flags(0x0800_0000); } // no black console window
+    let out = cmd.output().map_err(|e| e.to_string())?;
+    if !out.status.success() { return Err(String::from_utf8_lossy(&out.stderr).trim().to_string()); }
+    Ok(())
+}
+
+// Any DOS / Windows program in the unpacked folder?
+fn has_programs(dir: &std::path::Path) -> bool {
+    std::fs::read_dir(dir).map(|rd| rd.flatten().any(|e| {
+        let p = e.path();
+        if p.is_dir() { return has_programs(&p); }
+        p.extension().map(|x| matches!(x.to_string_lossy().to_lowercase().as_str(), "exe" | "com" | "bat" | "msi")).unwrap_or(false)
+    })).unwrap_or(false)
+}
+
+// Sega CD discs start with "SEGADISCSYSTEM" (plain image) or have it after the 16-byte sector header (raw .bin)
+fn is_sega_cd(path: &std::path::Path) -> bool {
+    use std::io::Read;
+    let mut b = [0u8; 48];
+    std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut b)).is_ok()
+        && (b[0..14] == *b"SEGADISCSYSTEM" || b[16..30] == *b"SEGADISCSYSTEM")
+}
+
+// The .cue next to the disc: which files it names (in its own folder) and how many tracks it has.
+// Prefers the .cue that names the biggest image; any readable .cue otherwise.
+fn find_cue(dir: &std::path::Path, image: &std::path::Path) -> Option<(PathBuf, Vec<PathBuf>, usize)> {
+    fn cues(d: &std::path::Path, out: &mut Vec<PathBuf>) {
+        if let Ok(rd) = std::fs::read_dir(d) { for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() { cues(&p, out); }
+            else if p.extension().map(|x| x.to_string_lossy().eq_ignore_ascii_case("cue")).unwrap_or(false) { out.push(p); }
+        } }
+    }
+    let mut list = Vec::new(); cues(dir, &mut list);
+    let mut found: Vec<(PathBuf, Vec<PathBuf>, usize)> = Vec::new();
+    for cue in list {
+        let Ok(bytes) = std::fs::read(&cue) else { continue };
+        let text = String::from_utf8_lossy(&bytes);
+        let base = cue.parent().unwrap_or(dir).to_path_buf();
+        let (mut files, mut tracks) = (Vec::new(), 0usize);
+        for line in text.lines() {
+            let l = line.trim();
+            if l.len() >= 5 && l[..5].eq_ignore_ascii_case("TRACK") { tracks += 1; }
+            if l.len() >= 4 && l[..4].eq_ignore_ascii_case("FILE") {
+                let rest = l[4..].trim();
+                let name = if let Some(r) = rest.strip_prefix('"') { r.split('"').next().unwrap_or("") } else { rest.split_whitespace().next().unwrap_or("") };
+                if name.is_empty() { continue; }
+                let mut p = base.join(name.replace('\\', "/"));
+                // names in a .cue are often in another letter case than the files themselves
+                if !p.is_file() {
+                    let want = std::path::Path::new(name).file_name().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+                    if let Some(hit) = std::fs::read_dir(&base).ok().and_then(|rd| rd.flatten().map(|e| e.path())
+                        .find(|q| q.file_name().map(|x| x.to_string_lossy().to_lowercase() == want).unwrap_or(false))) { p = hit; }
+                }
+                if p.is_file() && !files.contains(&p) { files.push(p); }
+            }
+        }
+        if !files.is_empty() { found.push((cue, files, tracks)); }
+    }
+    let i = found.iter().position(|(_, f, _)| f.iter().any(|p| p == image)).unwrap_or(0);
+    if found.is_empty() { None } else { Some(found.swap_remove(i)) }
+}
+
+// A free file name in a folder: "name.ext", or "name 2.ext", "name 3.ext" …
+fn free_name(dir: &std::path::Path, name: &str, ext: &str) -> PathBuf {
+    let mut p = dir.join(format!("{name}.{ext}"));
+    let mut n = 2;
+    while p.exists() { p = dir.join(format!("{name} {n}.{ext}")); n += 1; }
+    p
+}
+
+// The .cue and its tracks into one zip without compression (quick to write, quick for the engine to read)
+fn pack_stored(cue: &std::path::Path, files: &[PathBuf], to: &std::path::Path) -> Result<(), String> {
+    let base = cue.parent().unwrap_or(std::path::Path::new("")).to_path_buf();
+    let name_of = |p: &std::path::Path| p.strip_prefix(&base).map(|r| r.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_else(|_| p.file_name().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default());
+    let out = std::fs::File::create(to).map_err(|e| e.to_string())?;
+    let mut zw = zip::ZipWriter::new(std::io::BufWriter::new(out));
+    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let res = (|| -> Result<(), String> {
+        for p in std::iter::once(&cue.to_path_buf()).chain(files.iter()) {
+            zw.start_file(name_of(p), opts).map_err(|e| e.to_string())?;
+            let mut src = std::fs::File::open(p).map_err(|e| e.to_string())?;
+            std::io::copy(&mut src, &mut zw).map_err(|e| e.to_string())?;
+        }
+        zw.finish().map_err(|e| e.to_string())?;
+        Ok(())
+    })();
+    if res.is_err() { let _ = std::fs::remove_file(to); }
+    res
+}
+
+// ---------- Windows: library files reach the window over a small local web server ----------
+// The window's own way of reading files from disk (the asset protocol) is very slow on Windows for big
+// files: a 600 MB CD took minutes behind a grey screen. A tiny server on this computer only (127.0.0.1),
+// on a random port and behind a random key in every address, gives them at full speed.
+#[cfg(windows)]
+mod libhttp {
+    use std::sync::OnceLock;
+    static BASE: OnceLock<String> = OnceLock::new();
+    pub fn base() -> Option<String> { BASE.get().cloned() }
+    pub fn start(root: std::path::PathBuf) {
+        let Ok(server) = tiny_http::Server::http("127.0.0.1:0") else { return };
+        let Some(port) = server.server_addr().to_ip().map(|a| a.port()) else { return };
+        let key = {
+            use std::hash::{BuildHasher, Hasher};
+            let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+            let mut out = String::new();
+            for i in 0..2u8 { let mut h = std::collections::hash_map::RandomState::new().build_hasher(); h.write_u128(t); h.write_u8(i); h.write_u32(std::process::id()); out.push_str(&format!("{:016x}", h.finish())); }
+            out
+        };
+        let _ = BASE.set(format!("http://127.0.0.1:{port}/{key}/"));
+        std::thread::spawn(move || {
+            for req in server.incoming_requests() {
+                let (root, key) = (root.clone(), key.clone());
+                std::thread::spawn(move || serve(req, &root, &key));
+            }
+        });
+    }
+    fn serve(req: tiny_http::Request, root: &std::path::Path, key: &str) {
+        let h = |k: &str, v: &str| tiny_http::Header::from_bytes(k.as_bytes(), v.as_bytes()).unwrap();
+        let cors = h("Access-Control-Allow-Origin", "*");
+        if *req.method() == tiny_http::Method::Options {
+            let _ = req.respond(tiny_http::Response::empty(204).with_header(cors).with_header(h("Access-Control-Allow-Headers", "*"))
+                .with_header(h("Access-Control-Allow-Private-Network", "true")));
+            return;
+        }
+        let path = req.url().split('?').next().unwrap_or("").to_string();
+        let rel = path.strip_prefix(&format!("/{key}/")).map(|r| r.split('/')
+            .map(|s| urlencoding::decode(s).map(|c| c.into_owned()).unwrap_or_default()).collect::<Vec<_>>());
+        let file = rel.filter(|parts| !parts.is_empty() && parts.iter().all(|s| !s.is_empty() && s != ".." && s != "." && !s.contains('\\') && !s.contains(':')))
+            .map(|parts| parts.iter().fold(root.to_path_buf(), |p, s| p.join(s)))
+            .and_then(|p| std::fs::File::open(p).ok());
+        match file {
+            // the size goes in the header (not in chunks), so the window can show how much has arrived
+            Some(f) => { let _ = req.respond(tiny_http::Response::from_file(f).with_chunked_threshold(usize::MAX)
+                .with_header(cors).with_header(h("Content-Type", "application/octet-stream"))); }
+            None => { let _ = req.respond(tiny_http::Response::empty(404).with_header(cors)); }
+        }
+    }
+}
+
+// Where the window gets library files fast: the local server's address on Windows, nothing elsewhere
+#[tauri::command]
+fn lib_http() -> Option<String> {
+    #[cfg(windows)]
+    { if libhttp::base().is_none() { if let Ok(r) = root() { libhttp::start(r); } } return libhttp::base(); }
+    #[allow(unreachable_code)]
+    None
 }
 
 // Which PlayStation a disc image is for: reads SYSTEM.CNF from the disc's file table.
@@ -711,7 +907,7 @@ fn main() {
         }).build())
         .invoke_handler(tauri::generate_handler![lib_root, read_text, write_text, write_bytes, trash, reveal, take_opened, read_external, launch_native, extract_game,
             core_start, core_frame, core_input, core_pause, core_stop, core_status, core_log, win_fullscreen,
-            win_prepare, win_exes, win_size, win_run, win_kill, win_unpack, win_inspect, mac_open, open_report])
+            win_prepare, win_exes, win_size, win_run, win_kill, win_unpack, win_inspect, mac_open, open_report, lib_http])
         .build(tauri::generate_context!())
         .expect("error while running Emulate Everything");
     #[allow(unused_variables)]

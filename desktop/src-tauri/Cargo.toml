@@ -18,6 +18,8 @@ tauri-plugin-global-shortcut = "2"
 libloading = "0.8"
 cpal = "0.16"
 libc = "0.2"
+# disc games packed as several files (.cue + .bin tracks) are kept as one plain zip
+zip = { version = "2", default-features = false }
 
 [profile.release]
 strip = true
@@ -25,3 +27,9 @@ lto = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc = "0.2"
+
+# Windows: its own tar can't open 7z (no LZMA inside), so 7z is unpacked by this one;
+# library files reach the window over a small local web server (the built-in path is very slow on Windows for big files)
+[target.'cfg(windows)'.dependencies]
+sevenz-rust2 = "0.27"
+tiny_http = "0.12"

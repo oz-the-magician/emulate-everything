@@ -59,13 +59,29 @@ const DISK = (() => {
   }
   const save = () => inv('write_text', { rel: 'library.json', text: JSON.stringify(index, null, 1) });
   const write = (rel, data) => inv('write_bytes', data, { headers: { rel: encodeURIComponent(rel) } });
-  const fetchBlob = async rel => { const r = await fetch(url(rel)); if (!r.ok) throw new Error('нет файла ' + rel); return r.blob(); };
+  // Windows: big files come over the app's own local server (the usual way is very slow there); elsewhere it gives nothing
+  let http;
+  const httpBase = async () => { if (http === undefined) { try { http = await inv('lib_http') || null; } catch (e) { http = null; } } return http; };
+  // onp(got, total): how much of the file has arrived (total 0 when unknown)
+  const fetchBlob = async (rel, onp) => {
+    const base = await httpBase();
+    let r;
+    // if the local server can't be reached (a firewall, a stricter WebView), the usual slow way still works
+    try { r = await fetch(base ? base + rel.split('/').map(encodeURIComponent).join('/') : url(rel)); }
+    catch (e) { if (!base) throw e; http = null; r = await fetch(url(rel)); }
+    if (!r.ok) throw new Error('нет файла ' + rel);
+    if (!onp || !r.body) return r.blob();
+    const total = +r.headers.get('content-length') || 0, rd = r.body.getReader(), parts = [];
+    let got = 0;
+    for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); got += value.length; onp(got, total); }
+    return new Blob(parts);
+  };
   return {
     async all() { return Object.values(await load()); },
-    async get(id) {
+    async get(id, onp) {
       const it = (await load())[id]; if (!it) return null;
       const full = Object.assign({}, it);
-      full.blob = await fetchBlob(it.gameFile);
+      full.blob = await fetchBlob(it.gameFile, onp);
       if (it.stateFile) full.state = await (await fetchBlob(it.stateFile)).arrayBuffer();
       return full;
     },
@@ -112,7 +128,7 @@ const STORE = IS_APP ? DISK : IDB;
 const LIB = {
   isApp: IS_APP,
   all: () => STORE.all(),
-  get: id => STORE.get(id),
+  get: (id, onp) => STORE.get(id, onp),
   async add(file, onp) {
     try { !IS_APP && navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {}
     const id = file.name + '|' + file.size;
