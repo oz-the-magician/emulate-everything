@@ -5,6 +5,13 @@
 
 mod retro;
 mod wine;
+// Windows programs: through Wine on the Mac (wine.rs), as they are on Windows itself (winhost.rs) — same commands for the page
+#[cfg(windows)]
+mod winhost;
+#[cfg(windows)]
+use winhost as winplat;
+#[cfg(not(windows))]
+use wine as winplat;
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -669,6 +676,17 @@ async fn core_status() -> serde_json::Value {
 // Wine lives in the bundle (Resources/engines/wine: runtime + dxmt), put there by pack-wine.sh after the build;
 // while developing it is taken straight from desktop/engines-wine.
 fn wine_paths(app: &tauri::AppHandle) -> Result<wine::Paths, String> {
+    // Windows: no Wine; the helpers (cnc-ddraw, innoextract) lie next to the app in engines\tools
+    // (the portable build puts them there), while developing — in desktop/engines-wine/tools
+    #[cfg(windows)]
+    {
+        let _ = app;
+        let exe_dir = std::env::current_exe().map_err(|e| e.to_string())?.parent().map(|d| d.to_path_buf()).ok_or("no app folder")?;
+        let near = exe_dir.join("engines").join("tools");
+        let tools = if near.exists() { near } else { PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../engines-wine/tools")) };
+        return Ok(wine::Paths { wine: PathBuf::new(), tools, lib_root: root()? });
+    }
+    #[allow(unreachable_code)]
     let res = app.path().resource_dir().map_err(|e| e.to_string())?.join("engines").join("wine");
     let dev = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../engines-wine"));
     let base = if res.join("runtime").exists() { res } else { dev };
@@ -684,8 +702,8 @@ static WIN_RUN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new
 async fn win_prepare(app: tauri::AppHandle, id: String, rel: String) -> Result<serde_json::Value, String> {
     let p = wine_paths(&app)?;
     let src = inside(&rel)?;
-    retro::log_open(&root()?.join("engine-log.txt"), &format!("Wine · подготовка · {}", src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
-    let r = tauri::async_runtime::spawn_blocking(move || wine::prepare(&p, &id, &src)).await.map_err(|e| e.to_string())?;
+    retro::log_open(&root()?.join("engine-log.txt"), &format!("{} · подготовка · {}", if cfg!(windows) { "Windows" } else { "Wine" }, src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
+    let r = tauri::async_runtime::spawn_blocking(move || winplat::prepare(&p, &id, &src)).await.map_err(|e| e.to_string())?;
     if let Err(e) = &r { retro::wine_note(&format!("не получилось: {e}")); }
     r
 }
@@ -694,7 +712,7 @@ async fn win_prepare(app: tauri::AppHandle, id: String, rel: String) -> Result<s
 #[tauri::command]
 async fn win_inspect(id: String, target: String) -> Result<serde_json::Value, String> {
     let b = root()?.join(wine::bottle_rel(&id));
-    tauri::async_runtime::spawn_blocking(move || match wine::to_unix(&b, &target) {
+    tauri::async_runtime::spawn_blocking(move || match winplat::to_unix(&b, &target) {
         Some(f) => serde_json::json!({ "ddraw": wine::uses_ddraw(&f), "lang": wine::guess_lang(&f) }),
         None => serde_json::json!({ "ddraw": false, "lang": null }),
     }).await.map_err(|e| e.to_string())
@@ -771,8 +789,8 @@ async fn win_exes(id: String) -> Result<serde_json::Value, String> {
     retro::ensure_log(&r.join("engine-log.txt"));
     let b = r.join(wine::bottle_rel(&id));
     let list = tauri::async_runtime::spawn_blocking(move || {
-        let l = wine::installed_exes(&b);
-        retro::wine_note(&format!("поиск программ: найдено {}; в Program Files: {}", l.len(), wine::program_dirs(&b)));
+        let l = winplat::installed_exes(&b);
+        retro::wine_note(&format!("поиск программ: найдено {}; в Program Files: {}", l.len(), winplat::program_dirs(&b)));
         l
     }).await.map_err(|e| e.to_string())?;
     Ok(serde_json::Value::Array(list))
@@ -790,8 +808,8 @@ fn win_run(app: tauri::AppHandle, id: String, target: String, desktop: Option<St
     use std::sync::atomic::Ordering::SeqCst;
     if WIN_BUSY.swap(true, SeqCst) { return Err("уже открыта другая программа Windows — сначала закройте её".into()); }
     let p = match wine_paths(&app) { Ok(p) => p, Err(e) => { WIN_BUSY.store(false, SeqCst); return Err(e); } };
-    retro::log_open(&root()?.join("engine-log.txt"), &format!("Wine · {title} · {target}{}{}", args.as_deref().filter(|a| !a.trim().is_empty()).map(|a| format!(" · параметры: {a}")).unwrap_or_default(), desktop.as_deref().map(|d| format!(" · окно {d}")).unwrap_or_default()));
-    let mut child = match wine::run(&p, &id, &target, desktop.as_deref(), args.as_deref(), stretch.unwrap_or(true), lang.as_deref()) {
+    retro::log_open(&root()?.join("engine-log.txt"), &format!("{} · {title} · {target}{}{}", if cfg!(windows) { "Windows" } else { "Wine" }, args.as_deref().filter(|a| !a.trim().is_empty()).map(|a| format!(" · параметры: {a}")).unwrap_or_default(), desktop.as_deref().map(|d| format!(" · окно {d}")).unwrap_or_default()));
+    let mut child = match winplat::run(&p, &id, &target, desktop.as_deref(), args.as_deref(), stretch.unwrap_or(true), lang.as_deref()) {
         Ok(c) => c,
         Err(e) => { WIN_BUSY.store(false, SeqCst); retro::wine_note(&format!("не запустилось: {e}")); return Err(e); }
     };
@@ -821,7 +839,7 @@ fn win_run(app: tauri::AppHandle, id: String, target: String, desktop: Option<St
             let mut limit = STARTUP_S;
             let mut tick: u64 = 0;
             while WIN_BUSY.load(SeqCst) && WIN_RUN.load(SeqCst) == run_no {
-                let now = wine::window_shown(&p);
+                let now = winplat::window_shown(&p);
                 if now && !prev {
                     if !shown.swap(true, SeqCst) { retro::wine_note(&format!("окно программы появилось через {:.1} с", t0.elapsed().as_secs_f64())); }
                     let _ = app.emit("win-shown", serde_json::json!({ "id": id }));
@@ -836,9 +854,9 @@ fn win_run(app: tauri::AppHandle, id: String, target: String, desktop: Option<St
                     limit = if shown.load(SeqCst) { CLEANUP_S } else { STARTUP_S };
                     // while the program runs, look at the process list only now and then (every 5 s) — enough
                     // to know what was there before the windows went away, and no load during play
-                    if tick % 10 == 1 { known = wine::wine_pids(&p).into_iter().collect(); }
+                    if tick % 10 == 1 { known = winplat::wine_pids(&p).into_iter().collect(); }
                 } else {
-                    let pids: std::collections::HashSet<i32> = wine::wine_pids(&p).into_iter().collect();
+                    let pids: std::collections::HashSet<i32> = winplat::wine_pids(&p).into_iter().collect();
                     if !known.is_empty() && pids.iter().any(|x| !known.contains(x)) {
                         // a new program has just started in this Windows: give it time to open its window
                         if limit != STARTUP_S || quiet_since.is_some() { retro::wine_note("окон нет, но запустилась новая программа — жду её окно"); }
@@ -848,7 +866,7 @@ fn win_run(app: tauri::AppHandle, id: String, target: String, desktop: Option<St
                         let q = *quiet_since.get_or_insert_with(std::time::Instant::now);
                         if q.elapsed().as_secs() >= limit {
                             retro::wine_note(&format!("окон нет {limit} с, а в фоне что-то осталось — завершаю фоновые процессы"));
-                            wine::kill(&p, &id);
+                            winplat::kill(&p, &id);
                             return;
                         }
                     }
@@ -859,15 +877,15 @@ fn win_run(app: tauri::AppHandle, id: String, target: String, desktop: Option<St
         });
     }
     std::thread::spawn(move || {
-        let code = child.wait().ok().and_then(|s| s.code());
+        let code = winplat::wait_code(&mut child);
         main_done.store(true, SeqCst);
         retro::wine_note(&format!("программа закрылась (код {:?}), жду остальные процессы", code));
         // an installer often opens the installed program at the end: tell the page whether a window is still open
         std::thread::sleep(std::time::Duration::from_millis(1500));
-        let open_now = wine::window_shown(&p);
+        let open_now = winplat::window_shown(&p);
         let _ = app.emit("win-main-exited", serde_json::json!({ "id": id, "code": code, "open": open_now, "shown": shown.load(SeqCst) }));
-        wine::wait_all(&p, &id);
-        retro::wine_note("Wine остановлен");
+        winplat::wait_all(&p, &id);
+        retro::wine_note(if cfg!(windows) { "программа и всё, что она запустила, закрылись" } else { "Wine остановлен" });
         WIN_BUSY.store(false, SeqCst);
         let _ = app.emit("win-closed", serde_json::json!({ "id": id, "code": code, "shown": shown.load(SeqCst), "err": retro::last_err() }));
     });
@@ -880,8 +898,8 @@ async fn win_unpack(app: tauri::AppHandle, id: String, target: String) -> Result
     use std::sync::atomic::Ordering::SeqCst;
     if WIN_BUSY.swap(true, SeqCst) { return Err("сейчас открыта программа Windows — сначала закройте её".into()); }
     let p = match wine_paths(&app) { Ok(p) => p, Err(e) => { WIN_BUSY.store(false, SeqCst); return Err(e); } };
-    if let Ok(r) = root() { retro::log_open(&r.join("engine-log.txt"), &format!("Wine · распаковка установщика · {target}")); }
-    let r = tauri::async_runtime::spawn_blocking(move || wine::inno_unpack(&p, &id, &target)).await.map_err(|e| e.to_string());
+    if let Ok(r) = root() { retro::log_open(&r.join("engine-log.txt"), &format!("{} · распаковка установщика · {target}", if cfg!(windows) { "Windows" } else { "Wine" })); }
+    let r = tauri::async_runtime::spawn_blocking(move || winplat::inno_unpack(&p, &id, &target)).await.map_err(|e| e.to_string());
     WIN_BUSY.store(false, SeqCst);
     let r = r?;
     match &r { Ok(v) => retro::wine_note(&format!("распаковано, программ найдено: {}", v.len())), Err(e) => retro::wine_note(&format!("не получилось: {e}")) }
@@ -893,7 +911,7 @@ async fn win_unpack(app: tauri::AppHandle, id: String, target: String) -> Result
 async fn win_kill(app: tauri::AppHandle, id: String) -> Result<(), String> {
     let p = wine_paths(&app)?;
     retro::wine_note("закрыть принудительно");
-    tauri::async_runtime::spawn_blocking(move || wine::kill(&p, &id)).await.map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || winplat::kill(&p, &id)).await.map_err(|e| e.to_string())
 }
 
 fn main() {

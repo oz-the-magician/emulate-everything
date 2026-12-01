@@ -46,7 +46,7 @@ pub fn rosetta_ok() -> bool {
     true
 }
 
-fn ext_of(p: &Path) -> String { p.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default() }
+pub(crate) fn ext_of(p: &Path) -> String { p.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default() }
 
 /// An installer rather than the program itself: by name, or by the installer maker's mark inside the file
 pub fn looks_installer(path: &Path) -> bool {
@@ -69,7 +69,7 @@ pub fn is_inno(path: &Path) -> bool {
 }
 
 /// Program files that are surely not "the game" (helpers, uninstallers, redistributables)
-fn skip_exe(name: &str) -> bool {
+pub(crate) fn skip_exe(name: &str) -> bool {
     let n = name.to_lowercase();
     ["unins", "uninst", "setup", "install", "vcredist", "vc_redist", "dxsetup", "dxwebsetup", "dotnet", "directx",
      "crashreport", "crashhandler", "crashpad", "bugreport", "updater", "update.exe", "autoupdate", "launcherpatcher", "physx",
@@ -80,7 +80,7 @@ fn skip_exe(name: &str) -> bool {
 }
 
 /// A folder that only holds helpers (updaters, redistributables, crash reporters, uninstallers): nothing inside is "the program"
-fn helper_dir(rel_dir: &str) -> bool {
+pub(crate) fn helper_dir(rel_dir: &str) -> bool {
     rel_dir.to_lowercase().split('/').any(|d| ["updater", "update", "updates", "autoupdate", "redist", "redists", "_commonredist",
         "commonredist", "redistributable", "redistributables", "vcredist", "directx", "dotnet", "crashreporter", "crashpad",
         "uninstall", "uninstaller", "installer", "__installer"].contains(&d))
@@ -205,7 +205,7 @@ pub fn installed_exes(bottle: &Path) -> Vec<serde_json::Value> {
     out
 }
 
-fn sort_cands(v: &mut Vec<serde_json::Value>) {
+pub(crate) fn sort_cands(v: &mut Vec<serde_json::Value>) {
     // real programs first, then by size (the game is usually the biggest .exe)
     let script = |x: &serde_json::Value| x["name"].as_str().map(|n| { let n = n.to_lowercase(); n.ends_with(".bat") || n.ends_with(".cmd") }).unwrap_or(false);
     let b = |x: &serde_json::Value, k: &str| x[k].as_bool().unwrap_or(false);
@@ -242,7 +242,7 @@ pub fn isolate_home(bottle: &Path) {
     }
 }
 
-fn safe_ascii(s: &str) -> String {
+pub(crate) fn safe_ascii(s: &str) -> String {
     let t: String = s.chars().map(|c| if c.is_ascii_alphanumeric() || c == ' ' || c == '-' || c == '_' { c } else { '_' }).collect();
     let t = t.trim_matches(|c| c == '_' || c == ' ').to_string();
     if t.is_empty() { "Game".into() } else { t.chars().take(60).collect() }
@@ -447,14 +447,14 @@ fn stretch_setup(p: &Paths, bottle: &Path, file: &Path, on: bool) -> bool {
 }
 
 /// A ddraw.dll that is cnc-ddraw (its own name is written inside)
-fn is_cnc_ddraw(dll: &Path) -> bool {
+pub(crate) fn is_cnc_ddraw(dll: &Path) -> bool {
     let b = std::fs::read(dll).unwrap_or_default();
     b.windows(9).any(|w| w.eq_ignore_ascii_case(b"cnc-ddraw"))
 }
 
 /// cnc-ddraw settings for the Mac: a borderless window over the whole screen (no display mode switch), proportions kept.
 /// Only the main [ddraw] section changes; the per-game sections of the original file stay as they are.
-fn stretch_ini(t: &str, extra: &[(&str, &str)]) -> String {
+pub(crate) fn stretch_ini(t: &str, extra: &[(&str, &str)]) -> String {
     let mut set = vec![("windowed", "true"), ("fullscreen", "true"), ("maintas", "true"), ("boxing", "false")];
     set.extend_from_slice(extra);
     let mut main = true;
@@ -587,6 +587,9 @@ pub fn split_args(line: &str) -> Vec<String> {
     if any { out.push(cur); }
     out
 }
+
+/// Exit code of the started program, once it has ended (same call on every system; see winhost.rs for Windows)
+pub fn wait_code(c: &mut std::process::Child) -> Option<i32> { c.wait().ok().and_then(|s| s.code()) }
 
 /// After the program closed: wait until everything it started in the bottle has ended too (installers spawn helpers)
 pub fn wait_all(p: &Paths, id: &str) {

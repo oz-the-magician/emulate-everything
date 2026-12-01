@@ -135,7 +135,7 @@ function fmtDate(t) { return t ? new Date(t).toLocaleString('ru-RU', { day: 'num
 function renderGame(id) {
   const g = games.find(x => x.id === id);
   if (!g) { location.hash = '#library'; return; }
-  if (isWinApp() && launchSys(g)) { renderSoon(g); return; }
+  if (isWinApp() && launchSys(g) && !isWinSys(g.sys)) { renderSoon(g); return; }
   if (LIB.isApp && g.sys === 'Mac') { renderMacLaunch(g); return; }
   if (LIB.isApp && isWinSys(g.sys)) { renderWinLaunch(g); return; }
   if (LIB.isApp && CORE_ENGINES[launchSys(g)]) { renderLaunch(id); return; }
@@ -156,7 +156,7 @@ function renderGame(id) {
   if ($('dCont')) $('dCont').onclick = () => open(g.id, true);
   if ($('dCompat')) $('dCompat').onchange = e => LIB.patch(g.id, { compat: e.target.checked });
 }
-// The app on Windows (first test builds): consoles and DOS already work there; PSP, PS2 and Windows programs come next
+// The app on Windows: consoles, DOS and Windows programs work there; PSP and PS2 come next
 function isWinApp() { return LIB.isApp && /Win/i.test(navigator.platform || navigator.userAgent); }
 function fileMgr() { return isWinApp() ? 'Проводнике' : 'Finder'; }
 function renderSoon(g) {
@@ -601,7 +601,7 @@ let winOptsOpen = false;
 const winLangName = v => v ? (WIN_LANGS.find(x => x[0] === v) || [0, v])[1].toLowerCase() : 'как на&nbsp;Маке';
 function winOptsSummary(w) {
   const lang = !w.lang || w.lang === 'auto' ? 'авто' + (w.inspectFor === w.exe ? ' (' + winLangName(w.langAuto) + ')' : '') : winLangName(w.lang);
-  const parts = ['Язык: ' + lang];
+  const parts = isWinApp() ? [] : ['Язык: ' + lang];
   if (w.ddraw && w.inspectFor === w.exe) parts.push('На&nbsp;весь экран: ' + (w.stretch !== false ? 'да' : 'нет'));
   parts.push('Параметры: ' + ((w.args || '').trim() ? (w.args.trim().length > 24 ? w.args.trim().slice(0, 24).replace(/</g, '&lt;') + '…' : w.args.trim().replace(/</g, '&lt;')) : 'нет'));
   return parts.join(' · ');
@@ -648,8 +648,8 @@ async function winPlay(g) {
   try {
     let w = g.win || {};
     if (!w.bottle) {
-      winBusy(g, 'Готовлю Windows…');
-      winState('Готовлю Windows для&nbsp;этого файла. В&nbsp;первый раз&nbsp;— около минуты.');
+      winBusy(g, isWinApp() ? 'Готовлю…' : 'Готовлю Windows…');
+      winState(isWinApp() ? 'Готовлю программу к&nbsp;запуску. Архив распаковывается один раз.' : 'Готовлю Windows для&nbsp;этого файла. В&nbsp;первый раз&nbsp;— около минуты.');
       const r = await inv('win_prepare', { id: g.id, rel: g.gameFile });
       await winSave(g, { bottle: r.bottle, kind: r.kind, cands: r.exes });
       await winUpdateSize(g); w = g.win;
@@ -659,7 +659,7 @@ async function winPlay(g) {
       let list = w.cands.filter(x => !x.installer);
       if (inst && !w.installed) {
         const go = await askDlg(w.kind === 'disc' ? 'Это диск с&nbsp;установкой' : 'Это установщик',
-          `Сначала установим: откроется окно установки (${exeName(inst.path)}). Пройдите его как на&nbsp;Windows, путь установки оставьте как есть. Когда установщик закроется, мы&nbsp;найдём установленную программу.`, 'Установить', 'Отмена');
+          `Сначала установим: откроется окно установки (${exeName(inst.path)}). Пройдите его как на&nbsp;Windows, путь установки оставьте как есть.${isWinApp() ? ' Windows может спросить разрешение на&nbsp;установку&nbsp;— это нормально.' : ''} Когда установщик закроется, мы&nbsp;найдём установленную программу.`, 'Установить', 'Отмена');
         if (!go) { winBusy(g, null); return; }
         // done when the installer itself closes; it may have opened the installed program — then that stays open
         const pl = await winRun(g, inst.path, 'Идёт установка…', true);
@@ -773,17 +773,17 @@ function renderWinLaunch(g) {
           ${w.exe || !IS_MAC ? `<details class="wopts" id="wOpts" ${winOptsOpen ? 'open' : ''}>
             <summary><span class="label" style="margin:0">Настройки запуска</span><span class="muted" id="wOptsSum">${winOptsSummary(w)}</span>${ic('chevron-down', 18)}</summary>
             <div class="wopts-body">
-          ${w.exe ? `<div><p class="label">Язык Windows</p>
+          ${w.exe && !isWinApp() ? `<div><p class="label">Язык Windows</p>
             <select id="wLang">${WIN_LANGS.map(([v, t]) => `<option value="${v}" ${(w.lang || 'auto') === v ? 'selected' : ''}>${v === 'auto' ? 'Авто' + (w.inspectFor === w.exe ? '&nbsp;— ' + winLangName(w.langAuto) : '') : t}</option>`).join('')}</select>
             <p class="khint">Для старых программ, сделанных для Windows другой страны: если вместо букв видны «кракозябры», выберите язык программы.</p></div>` : ''}
           ${w.exe && w.ddraw && w.inspectFor === w.exe ? `<div><label class="chk"><input type="checkbox" id="wStretch" ${w.stretch !== false ? 'checked' : ''}> Растягивать на&nbsp;весь экран&nbsp;— старая игра рисует маленькую картинку (640×480 и&nbsp;т.&nbsp;п.), растянем её с&nbsp;сохранением пропорций</label></div>` : ''}
           ${w.exe ? `<div><p class="label">Параметры запуска</p>
             <label class="search"><input id="wArgs" placeholder="Обычно не&nbsp;нужны. Например: -windowed" value="${(w.args || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}" spellcheck="false" autocomplete="off"></label>
             <p class="khint">Особые настройки, которые программа получает при&nbsp;запуске&nbsp;— как в&nbsp;свойствах ярлыка Windows. Через пробел; текст с&nbsp;пробелами&nbsp;— в&nbsp;"кавычках".</p></div>` : ''}
-          ${IS_MAC ? '' : `<div><label class="chk"><input type="checkbox" id="wDesk" ${w.desktop ? 'checked' : ''}> Всё в&nbsp;одном окне&nbsp;— для старых игр и&nbsp;программ, которые меняют разрешение экрана</label></div>`}
+          ${IS_MAC || isWinApp() ? '' : `<div><label class="chk"><input type="checkbox" id="wDesk" ${w.desktop ? 'checked' : ''}> Всё в&nbsp;одном окне&nbsp;— для старых игр и&nbsp;программ, которые меняют разрешение экрана</label></div>`}
             </div>
           </details>` : ''}
-          <div class="gpnote">${ic('hard-drive', 22)}<span>Своя Windows: ${w.bottle ? fmtSize(w.size || 0) : 'ещё не&nbsp;создана'}, уйдёт в&nbsp;Корзину вместе с&nbsp;файлом.${w.bottle ? ` <button class="altlink" id="wShow">Открыть её папку</button>` : ''}</span></div>
+          <div class="gpnote">${ic('hard-drive', 22)}<span>${isWinApp() ? 'Папка программы' : 'Своя Windows'}: ${w.bottle ? fmtSize(w.size || 0) : 'ещё не&nbsp;создана'}, уйдёт в&nbsp;Корзину вместе с&nbsp;файлом.${w.bottle ? ` <button class="altlink" id="wShow">Открыть её папку</button>` : ''}</span></div>
         </div>`,
     acts: `<button class="btn pri big" id="wPlay" data-id="${g.id.replace(/"/g, '&quot;')}">${ic('play', 20)}Запустить</button>
           <button class="altlink" id="wKill" hidden>Закрыть принудительно</button>`,

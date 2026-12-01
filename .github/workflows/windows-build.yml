@@ -66,14 +66,35 @@ jobs:
             "Emulate Everything for Windows - test build $env:GITHUB_RUN_NUMBER ($($env:GITHUB_SHA.Substring(0,7)))",
             "",
             "Unpack the folder anywhere and double-click «Emulate Everything.exe». Nothing is installed.",
+            "Keep the «engines» folder next to it: it holds the helpers for old Windows programs.",
             "The library lives in Documents\Emulate Everything (the same folder for every build).",
             "Needs Microsoft Edge WebView2 (always present in Windows 11, usually in Windows 10).",
             "",
             "Распакуйте папку куда угодно и откройте «Emulate Everything.exe» двойным щелчком. Ничего не устанавливается.",
+            "Папку «engines» держите рядом: в ней помощники для старых программ Windows.",
             "Библиотека лежит в «Документы\Emulate Everything» (одна и та же для всех сборок).",
             "Нужен Microsoft Edge WebView2 (в Windows 11 есть всегда, в Windows 10 почти всегда)."
           )
           Set-Content -Path "$out/README.txt" -Value $note -Encoding utf8
+
+      # helpers for Windows programs, next to the app in engines\tools (the app looks there):
+      # cnc-ddraw (MIT) stretches old DirectDraw games to the whole screen; innoextract (zlib) unpacks
+      # Inno Setup installers without running them. Same versions as in the Mac app.
+      - name: Add the helpers for Windows programs
+        shell: pwsh
+        run: |
+          $tools = "portable/Emulate Everything/engines/tools"
+          New-Item -ItemType Directory -Force "$tools/cnc-ddraw", "$tools/licenses", "dl" | Out-Null
+          Invoke-WebRequest -Uri "https://github.com/FunkyFr3sh/cnc-ddraw/releases/download/v7.1.0.0/cnc-ddraw.zip" -OutFile dl/cnc-ddraw.zip
+          Invoke-WebRequest -Uri "https://github.com/dscharrer/innoextract/releases/download/1.9/innoextract-1.9-windows.zip" -OutFile dl/innoextract.zip
+          Expand-Archive dl/cnc-ddraw.zip -DestinationPath dl/cnc
+          Expand-Archive dl/innoextract.zip -DestinationPath dl/inno
+          Copy-Item dl/cnc/ddraw.dll, dl/cnc/ddraw.ini "$tools/cnc-ddraw/"
+          Copy-Item -Recurse dl/cnc/Shaders "$tools/cnc-ddraw/"
+          Copy-Item dl/inno/innoextract.exe "$tools/"
+          Copy-Item dl/inno/license/* "$tools/licenses/"
+          Set-Content -Path "$tools/licenses/cnc-ddraw.txt" -Value "cnc-ddraw by FunkyFr3sh - MIT License - https://github.com/FunkyFr3sh/cnc-ddraw" -Encoding utf8
+          if (-not (Test-Path "$tools/cnc-ddraw/ddraw.dll") -or -not (Test-Path "$tools/innoextract.exe")) { throw "helpers missing" }
 
       - uses: actions/upload-artifact@v4
         with:
