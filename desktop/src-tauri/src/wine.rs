@@ -48,6 +48,17 @@ pub fn rosetta_ok() -> bool {
 
 pub(crate) fn ext_of(p: &Path) -> String { p.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default() }
 
+/// A whole installer in one file (it carries everything it installs): MSI, Inno Setup, NSIS (Nullsoft).
+/// Unlike a plain setup.exe of a game folder, which needs the files next to it.
+pub fn standalone_installer(path: &Path) -> bool {
+    if ext_of(path) == "msi" { return true; }
+    if ext_of(path) != "exe" { return false; }
+    use std::io::Read;
+    let mut buf = Vec::new();
+    if let Ok(f) = std::fs::File::open(path) { let _ = f.take(3 << 20).read_to_end(&mut buf); }
+    [&b"Inno Setup"[..], b"Nullsoft"].iter().any(|m| buf.windows(m.len()).any(|w| w == *m))
+}
+
 /// An installer rather than the program itself: by name, or by the installer maker's mark inside the file
 pub fn looks_installer(path: &Path) -> bool {
     let name = path.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
@@ -73,17 +84,24 @@ pub(crate) fn skip_exe(name: &str) -> bool {
     let n = name.to_lowercase();
     ["unins", "uninst", "setup", "install", "vcredist", "vc_redist", "dxsetup", "dxwebsetup", "dotnet", "directx",
      "crashreport", "crashhandler", "crashpad", "bugreport", "updater", "update.exe", "autoupdate", "launcherpatcher", "physx",
-     "oalinst", "regsvr", "gfwlivesetup", "redist", "elevate", "repair"]
+     "oalinst", "regsvr", "gfwlivesetup", "redist", "elevate", "repair",
+     // old uninstallers (Wise), driver installers, checksum tools, crack / no-CD helpers
+     "unwise", "dpinst", "quicksfv", "nocd", "no-cd"]
         .iter().any(|w| n.starts_with(w) || n.contains(w))
         // short updater names by the common free updater kits (e.g. GUP — Generic Updater, WinSparkle helpers)
-        || ["gup.exe", "wyupdate.exe", "autoupdater.exe"].contains(&n.as_str())
+        || ["gup.exe", "wyupdate.exe", "autoupdater.exe", "remove.exe", "crack.exe"].contains(&n.as_str())
+        // a crack helper by its own name only (not every name that contains the word — e.g. «Crackdown.exe» is a game)
+        || n.starts_with("crack_") || n.starts_with("crack-")
 }
 
 /// A folder that only holds helpers (updaters, redistributables, crash reporters, uninstallers): nothing inside is "the program"
 pub(crate) fn helper_dir(rel_dir: &str) -> bool {
     rel_dir.to_lowercase().split('/').any(|d| ["updater", "update", "updates", "autoupdate", "redist", "redists", "_commonredist",
         "commonredist", "redistributable", "redistributables", "vcredist", "directx", "dotnet", "crashreporter", "crashpad",
-        "uninstall", "uninstaller", "installer", "__installer"].contains(&d))
+        "uninstall", "uninstaller", "installer", "__installer",
+        // more helper folders: redistributables, installer leftovers, GOG releases, crack / no-CD, anti-cheat kits
+        "_redist", "__redist", "__support", "installshield", "install", "installers", "adobe air", "no-cd", "nocd", "crack",
+        "easyanticheat", "battleye"].contains(&d))
 }
 
 /// Part of Wine itself, not of the program: a Mac "wrapper" (.app with its own Wine inside, like Wineskin, Porting Kit,
@@ -279,6 +297,13 @@ pub fn prepare(p: &Paths, id: &str, source: &Path) -> Result<serde_json::Value, 
         }
         let c = bottle.join("drive_c");
         find_exes(&dest, 'C', &c, &[], &mut cands, 0);
+        // an installer lying right in the archive (not inside the program's own folders) is what the archive is for,
+        // even when its name says «setup» / «installer»: it is offered, not folded away with the helpers
+        let top = to_win('C', &c, &dest);
+        for x in cands.iter_mut() {
+            let at_top = x["path"].as_str().and_then(|p| p.rsplit_once('\\')).map(|(d, _)| d == top).unwrap_or(false);
+            if at_top && x["installer"].as_bool().unwrap_or(false) { x["helper"] = serde_json::json!(false); }
+        }
         // a Mac wrapper around a Windows program: the program the wrapper itself starts is the one
         let named = wrapper_mentions(&dest);
         if !named.is_empty() {

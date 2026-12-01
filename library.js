@@ -138,6 +138,14 @@ const LIB = {
     if (!old || (/\.(iso|bin|img)$/i.test(file.name) && !['PSP', 'PS2'].includes(old.sys))) { const d = await sniffDisc(file); if (d) item.sys = d; }
     await STORE.addFile(item, file, onp); return item;
   },
+  // App only: a file that is already in the library folder (e.g. one installer taken out of an archive) becomes an item.
+  // The same file (name and size) already in the library is kept as it is — never a second copy.
+  async addExisting({ rel, name, size, sys }) {
+    const id = name + '|' + size;
+    const old = (await STORE.all()).find(x => x.id === id); if (old) return old;
+    const item = { id, name, title: cleanTitle(name), size, sys: sys || guessSys(name), added: Date.now(), played: Date.now(), gameFile: rel };
+    await STORE.put(item); return item;
+  },
   async patch(id, fields) { const it = IS_APP ? (await STORE.all()).find(x => x.id === id) : await STORE.get(id); if (!it) return; await STORE.patch(it, fields); return it; },
   async setSys(id, sys) { return this.patch(id, { sys, played: Date.now(), launched: Date.now() }); },
   async remove(id) { const it = (await STORE.all()).find(x => x.id === id); if (it) await STORE.remove(it); },

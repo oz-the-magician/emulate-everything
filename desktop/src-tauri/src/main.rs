@@ -359,6 +359,50 @@ fn extract_game(rel: String, only_ps2: Option<bool>, disc: Option<bool>) -> Resu
     Ok(serde_json::json!({ "rel": game_rel, "size": size, "sys": sys }))
 }
 
+// A Windows archive that is only a bundle of installers (two or more, each a whole installer by itself — Inno Setup,
+// NSIS, MSI — and no other program files): every installer becomes its own library file, the archive goes to the Trash.
+// Anything else (a game folder, even with a setup.exe in it) is left as one item: {"none": true}.
+#[tauri::command]
+fn split_installers(rel: String) -> Result<serde_json::Value, String> {
+    let arc = inside(&rel)?;
+    let files = inside("Файлы")?;
+    let tmp = free_name(&files, ".split", "tmp");
+    std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+    if let Err(e) = unpack_archive(&arc, &tmp) { let _ = std::fs::remove_dir_all(&tmp); return Err(e); }
+    // every program-like file inside (a stray __MACOSX folder doesn't count)
+    fn walk(dir: &std::path::Path, out: &mut Vec<PathBuf>, depth: u32) {
+        if depth > 6 { return; }
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.file_name().map(|n| n == "__MACOSX").unwrap_or(false) { continue; }
+            if p.is_dir() { walk(&p, out, depth + 1); continue; }
+            let ext = p.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+            if ["exe", "msi", "dll", "bat", "cmd", "com"].contains(&ext.as_str()) { out.push(p); }
+        }
+    }
+    let mut progs = Vec::new(); walk(&tmp, &mut progs, 0);
+    let all_installers = progs.len() >= 2 && progs.iter().all(|p| wine::standalone_installer(p));
+    if !all_installers {
+        let _ = std::fs::remove_dir_all(&tmp);
+        return Ok(serde_json::json!({ "none": true }));
+    }
+    let mut out = Vec::new();
+    for p in &progs {
+        let stem = p.file_stem().map(|x| x.to_string_lossy().into_owned()).unwrap_or_else(|| "setup".into());
+        let ext = p.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+        let to = free_name(&files, &stem, &ext);
+        if std::fs::rename(p, &to).is_err() { std::fs::copy(p, &to).map_err(|e| e.to_string())?; }
+        let size = std::fs::metadata(&to).map(|m| m.len()).unwrap_or(0);
+        let name = to.file_name().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
+        out.push(serde_json::json!({ "rel": format!("Файлы/{name}"), "name": name, "size": size }));
+    }
+    let _ = std::fs::remove_dir_all(&tmp);
+    let _ = trash(rel);
+    retro::page_note(&format!("архив с установщиками разобран на файлы: {}", out.len()));
+    Ok(serde_json::json!({ "items": out }))
+}
+
 // Unpacks an archive (zip / 7z / rar / tar …) into a folder. Mac and Linux: the system's own `tar`.
 // Windows: its `tar` too, except 7z, which it can't open — that one is unpacked by our own code.
 fn unpack_archive(arc: &std::path::Path, dest: &std::path::Path) -> Result<(), String> {
@@ -923,7 +967,7 @@ fn main() {
                 if let Some(w) = app.get_webview_window("overlay") { let _ = w.emit("toggle", ()); }
             }
         }).build())
-        .invoke_handler(tauri::generate_handler![lib_root, read_text, write_text, write_bytes, trash, reveal, take_opened, read_external, launch_native, extract_game,
+        .invoke_handler(tauri::generate_handler![lib_root, read_text, write_text, write_bytes, trash, reveal, take_opened, read_external, launch_native, extract_game, split_installers,
             core_start, core_frame, core_input, core_pause, core_stop, core_status, core_log, win_fullscreen,
             win_prepare, win_exes, win_size, win_run, win_kill, win_unpack, win_inspect, mac_open, open_report, lib_http])
         .build(tauri::generate_context!())

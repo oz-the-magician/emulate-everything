@@ -174,8 +174,11 @@ fn cand(p: &Path, root: &Path) -> serde_json::Value {
     let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let rel_dir = p.parent().and_then(|d| d.strip_prefix(root).ok()).map(|d| d.to_string_lossy().replace('\\', "/")).unwrap_or_default();
     let size = std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+    let installer = looks_installer(p);
+    // an installer right at the top of an archive is what the archive is for, even when its name says «setup»
+    let helper = (skip_exe(&name) || helper_dir(&rel_dir)) && !(installer && rel_dir.is_empty());
     serde_json::json!({ "path": p.to_string_lossy(), "name": name, "size": size,
-        "installer": looks_installer(p), "inno": is_inno(p), "helper": skip_exe(&name) || helper_dir(&rel_dir), "system": false })
+        "installer": installer, "inno": is_inno(p), "helper": helper, "system": false })
 }
 
 /// All .exe/.msi/.bat below `dir` (without following links)
