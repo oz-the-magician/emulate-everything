@@ -61,6 +61,6 @@
   --glow-teal:#8fcfc6;--glow-copper:#ecc19f;
   --shadow-raise:0 12px 30px rgba(40,32,24,.12);--shadow-overlay:0 20px 60px rgba(40,32,24,.18);
   --scrim:rgba(30,30,28,.35);
-  --around-game:var(--bg);
+  --around-game:#000;                 /* full screen is black in both themes */
   color-scheme:light;
 }
