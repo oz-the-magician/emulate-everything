@@ -341,7 +341,7 @@ pub fn prepare(p: &Paths, id: &str, source: &Path) -> Result<serde_json::Value, 
     Ok(serde_json::json!({ "bottle": brel, "kind": kind, "exes": cands }))
 }
 
-fn autorun_target(disc: &Path) -> Option<String> {
+pub(crate) fn autorun_target(disc: &Path) -> Option<String> {
     let f = std::fs::read_dir(disc).ok()?.flatten().find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case("autorun.inf"))?;
     let text = String::from_utf8_lossy(&std::fs::read(f.path()).ok()?).into_owned();
     let line = text.lines().find(|l| l.trim().to_lowercase().starts_with("open="))?;
@@ -740,3 +740,9 @@ pub fn program_dirs(bottle: &Path) -> String {
     }
     v.sort(); v.join(", ")
 }
+
+// On the Mac a program installs into the item's own Windows (its bottle), so deleting the item removes it completely:
+// no list of installed programs to read, no uninstaller to run, no disc to take out of a drive (the disc is a folder, D:).
+pub fn installed_info(_bottle: &Path) -> serde_json::Value { serde_json::Value::Null }
+pub fn uninstall(_p: &Paths, _id: &str) -> Result<(), String> { Err("на Mac программа удаляется вместе со своей Windows".into()) }
+pub fn release(_p: &Paths, _id: &str) {}

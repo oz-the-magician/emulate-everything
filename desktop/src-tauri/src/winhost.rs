@@ -7,6 +7,9 @@
 //   files\<name>\   an unpacked archive with a program inside
 //   prog\<name>.exe the item's own program or installer (a hard link to the library file — no second copy on disk)
 //   ee-install-start  set when an installer starts: what appears in Program Files after it is "the installed program"
+//   app\<name>\     where Inno Setup and NSIS installers are told to install (inside the library, deleted with the item)
+//   disc\disc.iso    a disc image, plugged into Windows' own virtual drive while the item runs (drive.txt: its letter)
+//   installed.json   name and uninstaller of what the installer put in, from Windows' list of installed programs
 // Deleting the item moves the folder to the Recycle Bin.
 //
 // What runs: the started process and everything it starts (a launcher handing over to the game, an installer's
@@ -20,7 +23,7 @@ use std::process::Command;
 use std::sync::Mutex;
 
 pub use crate::wine::{bottle_rel, Paths};
-use crate::wine::{ext_of, helper_dir, is_cnc_ddraw, is_inno, looks_installer, safe_ascii, skip_exe, sort_cands, stretch_ini, uses_ddraw};
+use crate::wine::{autorun_target, ext_of, helper_dir, is_cnc_ddraw, is_inno, looks_installer, safe_ascii, skip_exe, sort_cands, stretch_ini, uses_ddraw};
 
 type Handle = *mut c_void;
 
@@ -134,8 +137,9 @@ pub fn window_shown(_p: &Paths) -> bool {
 pub fn wine_pids(_p: &Paths) -> Vec<i32> { refresh().into_iter().map(|x| x as i32).collect() }
 
 /// After the program closed: wait until everything it started has ended too
-pub fn wait_all(_p: &Paths, _id: &str) {
+pub fn wait_all(p: &Paths, id: &str) {
     while !refresh().is_empty() { std::thread::sleep(std::time::Duration::from_millis(500)); }
+    release(p, id);   // the disc goes back out of the drive once everything has closed
 }
 
 /// "Close by force": ends every process of ours
@@ -168,7 +172,101 @@ pub fn wait_code(p: &mut Proc) -> Option<i32> {
 // ---------- preparing an item ----------
 
 /// The item's file as a Windows path — on Windows a path is already real
-pub fn to_unix(_bottle: &Path, win: &str) -> Option<PathBuf> { Some(PathBuf::from(win)) }
+pub fn to_unix(bottle: &Path, win: &str) -> Option<PathBuf> { Some(PathBuf::from(disc_path(bottle, win))) }
+
+// ---------- disc images: Windows' own virtual drive ----------
+// The image is plugged in with Windows' own Mount-DiskImage (Windows 8 and later; no administrator rights for an ISO).
+// Programs then see a real CD/DVD drive — what old installers and disc checks look for. The image stays in the item's
+// folder as disc\disc.iso: a hard link to the library file (no second copy), or a converted copy of a raw CD image
+// (.bin/.img/.mdf with 2352- or 2448-byte sectors). disc\drive.txt keeps the letter the paths were written with,
+// so the item still works when Windows gives the disc another letter next time.
+
+fn ps(script: &str) -> Result<String, String> {
+    let out = quiet(Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script]))
+        .output().map_err(|e| format!("PowerShell не запустился: {e}"))?;
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if !out.status.success() { return Err(String::from_utf8_lossy(&out.stderr).lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("ошибка PowerShell").to_string()); }
+    Ok(text)
+}
+fn ps_quote(p: &Path) -> String { format!("'{}'", p.to_string_lossy().replace('\'', "''")) }
+
+fn disc_file(bottle: &Path) -> PathBuf { bottle.join("disc").join("disc.iso") }
+
+/// Plugs the item's disc in (or finds it already plugged in) and returns its drive letter
+fn mount(iso: &Path) -> Result<char, String> {
+    let s = format!("$i={}; $d=Get-DiskImage -ImagePath $i; if(-not $d.Attached){{$d=Mount-DiskImage -ImagePath $i -Access ReadOnly -PassThru}}; \
+        $l=$null; for($k=0; $k -lt 40 -and -not $l; $k++){{ $l=($d | Get-Volume -ErrorAction SilentlyContinue).DriveLetter; if(-not $l){{ Start-Sleep -Milliseconds 250; $d=Get-DiskImage -ImagePath $i }} }}; $l", ps_quote(iso));
+    let out = ps(&s)?;
+    out.chars().rev().find(|c| c.is_ascii_alphabetic()).map(|c| c.to_ascii_uppercase())
+        .ok_or_else(|| "Windows подключила образ, но не дала ему букву диска".to_string())
+}
+
+/// Takes the item's disc out of the virtual drive (after the program closed, before deleting)
+fn unmount(bottle: &Path) {
+    let iso = disc_file(bottle);
+    if iso.exists() { let _ = ps(&format!("Dismount-DiskImage -ImagePath {} | Out-Null", ps_quote(&iso))); }
+}
+
+/// A path on the item's disc as it is now: the disc plugged in, its letter put in place of the remembered one
+fn disc_path(bottle: &Path, win: &str) -> String {
+    let iso = disc_file(bottle);
+    if !iso.exists() { return win.to_string(); }
+    let Ok(now) = mount(&iso) else { return win.to_string() };
+    let was = std::fs::read_to_string(bottle.join("disc").join("drive.txt")).ok().and_then(|t| t.trim().chars().next()).unwrap_or(now);
+    let mut c = win.chars();
+    match (c.next(), c.next()) {
+        (Some(d), Some(':')) if d.eq_ignore_ascii_case(&was) && !d.eq_ignore_ascii_case(&now) => format!("{now}:{}", &win[2..]),
+        _ => win.to_string(),
+    }
+}
+
+/// Raw CD image: sector size and where the 2048 data bytes sit in each sector; None — an ordinary 2048-byte image
+fn raw_layout(f: &Path) -> Option<(u64, u64)> {
+    const SYNC: [u8; 12] = [0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0];
+    let b = head(f, 2448 * 2 + 16);
+    if b.len() < 2448 + 16 || b[..12] != SYNC { return None; }
+    let size = if b[2352..2364] == SYNC { 2352 } else if b[2448..2460] == SYNC { 2448 } else { return None };
+    Some((size, if b[15] == 2 { 24 } else { 16 }))   // mode 2 (XA): 8 more header bytes before the data
+}
+
+/// An image Windows can plug in: ISO 9660 or UDF in 2048-byte sectors
+fn plain_image(f: &Path) -> bool {
+    let b = head(f, 0x8010);
+    b.len() > 0x8006 && (&b[0x8001..0x8006] == b"CD001" || &b[0x8001..0x8006] == b"BEA01")
+}
+
+/// disc\disc.iso for the item: linked when the image is already plain, otherwise rebuilt from the raw sectors (once)
+fn disc_iso(bottle: &Path, source: &Path) -> Result<PathBuf, String> {
+    let iso = disc_file(bottle);
+    if iso.exists() { return Ok(iso); }
+    std::fs::create_dir_all(iso.parent().unwrap()).map_err(|e| e.to_string())?;
+    if plain_image(source) {
+        if std::fs::hard_link(source, &iso).is_err() { std::fs::copy(source, &iso).map_err(|e| format!("не получилось подготовить образ: {e}"))?; }
+        return Ok(iso);
+    }
+    let Some((size, off)) = raw_layout(source) else {
+        return Err("Этот образ диска Windows подключить не может: формат не похож на обычный CD или DVD. Если у вас есть тот же диск в .iso — добавьте его.".into());
+    };
+    crate::retro::wine_note("перевожу образ диска в обычный .iso (один раз)…");
+    use std::io::{Read, Write};
+    let tmp = iso.with_extension("part");
+    let res = (|| -> std::io::Result<()> {
+        let mut r = std::io::BufReader::with_capacity(1 << 20, std::fs::File::open(source)?);
+        let mut w = std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(&tmp)?);
+        let mut sec = vec![0u8; size as usize];
+        loop {
+            match r.read_exact(&mut sec) { Ok(()) => {}, Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break, Err(e) => return Err(e) }
+            w.write_all(&sec[off as usize..off as usize + 2048])?;
+        }
+        w.flush()
+    })();
+    if let Err(e) = res { let _ = std::fs::remove_file(&tmp); return Err(format!("образ диска не прочитался: {e}")); }
+    std::fs::rename(&tmp, &iso).map_err(|e| e.to_string())?;
+    Ok(iso)
+}
+
+/// Before deleting the item: the disc out of the drive, so its folder can go to the Recycle Bin
+pub fn release(p: &Paths, id: &str) { unmount(&p.lib_root.join(bottle_rel(id))); }
 
 fn cand(p: &Path, root: &Path) -> serde_json::Value {
     let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -213,8 +311,25 @@ pub fn prepare(p: &Paths, id: &str, source: &Path) -> Result<serde_json::Value, 
             if let Err(e) = crate::unpack_archive(source, &dest) { let _ = std::fs::remove_dir_all(&dest); return Err(format!("архив не распаковался: {e}")); }
         }
         find_exes(&dest, &dest, &mut cands, 0);
-    } else if ["iso", "img", "bin", "mdf", "cue", "nrg", "ccd"].contains(&ext.as_str()) {
-        return Err("Образы дисков с программами для Windows в версии для Windows запустятся в следующем шаге. На Mac они уже работают.".into());
+    } else if ["iso", "img", "bin", "mdf"].contains(&ext.as_str()) {
+        kind = "disc";
+        crate::retro::wine_note("подключаю образ диска…");
+        let iso = disc_iso(&bottle, source)?;
+        let l = mount(&iso).map_err(|e| format!("Windows не подключила образ диска: {e}"))?;
+        let _ = std::fs::write(bottle.join("disc").join("drive.txt"), l.to_string());
+        crate::retro::wine_note(&format!("диск подключён как {l}:"));
+        let root = PathBuf::from(format!("{l}:\\"));
+        // what the disc itself suggests to start (autorun.inf: open=…), then the other programs on it
+        if let Some(auto) = autorun_target(&root) {
+            cands.push(serde_json::json!({ "path": format!("{l}:\\{auto}"), "name": auto.rsplit('\\').next().unwrap_or(&auto), "size": 0,
+                "installer": true, "helper": false, "system": false, "autorun": true }));
+        }
+        let mut found = Vec::new();
+        find_exes(&root, &root, &mut found, 5);
+        let auto = cands.first().and_then(|x| x["path"].as_str()).map(|s| s.to_lowercase());
+        cands.extend(found.into_iter().filter(|x| x["path"].as_str().map(|s| Some(s.to_lowercase()) != auto).unwrap_or(true)));
+    } else if ["cue", "nrg", "ccd"].contains(&ext.as_str()) {
+        return Err("Такой образ диска Windows подключить не может. Нужен один файл образа: .iso (или .bin, .img, .mdf).".into());
     } else {
         kind = "exe";
         // the program gets a short Latin name in its own folder: old programs can't read paths like …\Файлы\Моя игра.exe
@@ -226,7 +341,7 @@ pub fn prepare(p: &Paths, id: &str, source: &Path) -> Result<serde_json::Value, 
         }
         cands.push(cand(&dst, &dir));
     }
-    sort_cands(&mut cands);
+    if kind != "disc" { sort_cands(&mut cands); }
     Ok(serde_json::json!({ "bottle": brel, "kind": kind, "exes": cands }))
 }
 
@@ -262,8 +377,7 @@ fn new_program_dirs(bottle: &Path) -> Vec<PathBuf> {
 /// Programs to choose from after setup: unpacked into the item's folder, or new in Program Files since the installer started
 pub fn installed_exes(bottle: &Path) -> Vec<serde_json::Value> {
     let mut out = Vec::new();
-    let files = bottle.join("files");
-    find_exes(&files, &files, &mut out, 0);
+    for sub in ["files", "app"] { let d = bottle.join(sub); find_exes(&d, &d, &mut out, 0); }
     for d in new_program_dirs(bottle) { find_exes(&d, &d, &mut out, 0); }
     sort_cands(&mut out);
     out
@@ -274,6 +388,53 @@ pub fn program_dirs(bottle: &Path) -> String {
     let v: Vec<String> = new_program_dirs(bottle).iter().map(|d| d.to_string_lossy().into_owned()).collect();
     if v.is_empty() { "новых папок нет".into() } else { v.join(", ") }
 }
+
+// ---------- what the installer put in: Windows' list of installed programs ----------
+
+/// The installed program's name and uninstaller, from Windows' own list («Programs and Features»): the entry whose
+/// folder is the item's app\ folder or one that appeared in Program Files with this installer. Kept in installed.json.
+pub fn installed_info(bottle: &Path) -> serde_json::Value {
+    let mut dirs: Vec<(String, bool)> = vec![(bottle.join("app").to_string_lossy().to_lowercase(), false)];
+    for d in new_program_dirs(bottle) { dirs.push((d.to_string_lossy().to_lowercase(), true)); }
+    let script = "$k='HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*'; \
+        @(Get-ItemProperty $k -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -and $_.UninstallString } | ForEach-Object { [pscustomobject]@{ n=[string]$_.DisplayName; u=[string]$_.UninstallString; l=[string]$_.InstallLocation } }) | ConvertTo-Json -Compress";
+    let list: Vec<serde_json::Value> = match ps(script).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) {
+        Some(serde_json::Value::Array(a)) => a, Some(v @ serde_json::Value::Object(_)) => vec![v], _ => Vec::new(),
+    };
+    let norm = |s: &str| s.trim().trim_matches('"').trim_end_matches('\\').to_lowercase();
+    for e in &list {
+        let (n, u, l) = (e["n"].as_str().unwrap_or(""), e["u"].as_str().unwrap_or(""), norm(e["l"].as_str().unwrap_or("")));
+        let uexe = norm(u.trim_start_matches('"').split('"').next().unwrap_or(""));
+        for (d, external) in &dirs {
+            let inside = |x: &str| !x.is_empty() && (x == d || x.starts_with(&format!("{d}\\")));
+            if inside(&l) || inside(&uexe) {
+                let v = serde_json::json!({ "name": n, "uninstall": u, "external": external });
+                let _ = std::fs::write(bottle.join("installed.json"), v.to_string());
+                return v;
+            }
+        }
+    }
+    std::fs::read_to_string(bottle.join("installed.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(serde_json::Value::Null)
+}
+
+/// Runs the installed program's own uninstaller and waits for it (Windows asks for administrator rights itself)
+pub fn uninstall(p: &Paths, id: &str) -> Result<(), String> {
+    let bottle = p.lib_root.join(bottle_rel(id));
+    let info: serde_json::Value = std::fs::read_to_string(bottle.join("installed.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).ok_or("деинсталлятор не найден")?;
+    let line = info["uninstall"].as_str().filter(|s| !s.trim().is_empty()).ok_or("деинсталлятор не найден")?.to_string();
+    crate::retro::wine_note(&format!("деинсталлятор: {line}"));
+    // «start /wait» goes through the Windows shell: an uninstaller that needs administrator rights gets Windows' own prompt
+    let mut c = Command::new("cmd");
+    #[cfg(windows)] { use std::os::windows::process::CommandExt; c.raw_arg(format!("/C start \"\" /wait {line}")); }
+    #[cfg(not(windows))] { c.arg("/C").arg(&line); }
+    let st = quiet(&mut c).status().map_err(|e| format!("деинсталлятор не запустился: {e}"))?;
+    crate::retro::wine_note(&format!("деинсталлятор закрылся (код {:?})", st.code()));
+    Ok(())
+}
+
+/// Installers that can be told where to install: Inno Setup (/DIR="…") and NSIS (/D=… — always last, never quoted)
+fn is_nsis(file: &Path) -> bool { head(file, 3 << 20).windows(8).any(|w| w == b"Nullsoft") }
+enum InstallDir { Inno(String), Nsis(String) }
 
 // ---------- what a program is ----------
 
@@ -365,11 +526,22 @@ fn stretch_setup(p: &Paths, bottle: &Path, file: &Path, on: bool) {
 
 // ---------- starting ----------
 
+/// A folder name for what an installer installs: its file name without «setup», versions and platform words
+fn prog_name(installer: &Path) -> String {
+    let stem = installer.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let words: Vec<&str> = stem.split(|c: char| c == '_' || c == '-' || c == '.' || c == ' ')
+        .filter(|w| !w.is_empty() && !w.chars().all(|c| c.is_ascii_digit()) && !w.eq_ignore_ascii_case("v")
+            && !["setup", "install", "installer", "x64", "x86", "win", "win32", "win64", "amd64", "full", "final", "gog", "eng", "rus"].contains(&w.to_lowercase().as_str()))
+        .collect();
+    if words.is_empty() { "program".into() } else { words.join(" ") }
+}
+
 /// Starts a program as it is. `desktop` and `lang` are Wine's settings and mean nothing here.
 pub fn run(p: &Paths, id: &str, target: &str, _desktop: Option<&str>, args: Option<&str>, stretch: bool, lang: Option<&str>) -> Result<Proc, String> {
     let bottle = p.lib_root.join(bottle_rel(id));
-    let file = PathBuf::from(target);
-    if !file.exists() { return Err(format!("файл не найден: {target}")); }
+    // the item's disc goes into the drive first: for a program on the disc, and for an installed game that checks its disc
+    let file = PathBuf::from(disc_path(&bottle, target));
+    if !file.exists() { return Err(format!("файл не найден: {}", file.display())); }
     if let Some(("NE", _)) = exe_kind(&file) {
         return Err("Это программа для Windows 3.1 (16-битная): современная Windows такие не запускает. Поддержка появится в следующем шаге.".into());
     }
@@ -377,9 +549,18 @@ pub fn run(p: &Paths, id: &str, target: &str, _desktop: Option<&str>, args: Opti
     if lang.map(|l| l != "auto").unwrap_or(false) { crate::retro::wine_note("язык Windows в версии для Windows пока не меняется"); }
     let ext = ext_of(&file);
     let installer = ext == "msi" || looks_installer(&file);
+    let mut into = None;
     if installer {
         // what appears in Program Files from now on was put there by this installer
         let _ = std::fs::write(bottle.join("ee-install-start"), "installer started\r\n");
+        // Inno Setup and NSIS are told to install into the item's own folder in the library (deleted with the item);
+        // other installers install as usual and their program is found in Program Files
+        if ext == "exe" {
+            let dir = bottle.join("app").join(safe_ascii(&prog_name(&file)));
+            let d = dir.to_string_lossy().into_owned();
+            if is_inno(&file) { into = Some(InstallDir::Inno(d)); } else if is_nsis(&file) { into = Some(InstallDir::Nsis(d)); }
+            if into.is_some() { let _ = std::fs::create_dir_all(&dir); crate::retro::wine_note(&format!("установка в библиотеку: {}", dir.display())); }
+        }
     } else if ext == "exe" {
         stretch_setup(p, &bottle, &file, stretch);
         compat_layers(&file);
@@ -391,20 +572,33 @@ pub fn run(p: &Paths, id: &str, target: &str, _desktop: Option<&str>, args: Opti
         _ => Command::new(&file),
     };
     c.args(&words).current_dir(&dir);
+    match &into {
+        Some(InstallDir::Inno(d)) => { c.arg(format!("/DIR={d}")); }
+        #[cfg(windows)]
+        Some(InstallDir::Nsis(d)) => { use std::os::windows::process::CommandExt; c.raw_arg(format!("/D={d}")); }
+        #[cfg(not(windows))]
+        Some(InstallDir::Nsis(d)) => { c.arg(format!("/D={d}")); }
+        None => {}
+    }
     match c.spawn() {
         Ok(child) => { start_tracking(child.id()); Ok(Proc::Child(child)) }
         // 740: the program asks for administrator rights (most installers) — Windows itself asks the person
         Err(e) if e.raw_os_error() == Some(740) => {
             crate::retro::wine_note("программа просит права администратора — Windows спросит разрешение");
-            run_as_admin(&file, &words, &dir)
+            run_as_admin(&file, &words, into.as_ref(), &dir)
         }
         Err(e) => Err(format!("Windows не запустила программу: {e}")),
     }
 }
 
-fn run_as_admin(file: &Path, words: &[String], dir: &Path) -> Result<Proc, String> {
+fn run_as_admin(file: &Path, words: &[String], into: Option<&InstallDir>, dir: &Path) -> Result<Proc, String> {
     let quote = |w: &String| if w.is_empty() || w.contains(' ') || w.contains('\t') { format!("\"{w}\"") } else { w.clone() };
-    let params: String = words.iter().map(quote).collect::<Vec<_>>().join(" ");
+    let mut params: String = words.iter().map(quote).collect::<Vec<_>>().join(" ");
+    match into {
+        Some(InstallDir::Inno(d)) => { params.push_str(&format!(" /DIR=\"{d}\"")); }
+        Some(InstallDir::Nsis(d)) => { params.push_str(&format!(" /D={d}")); }
+        None => {}
+    }
     let (verb, f, pa, d) = (wide("runas"), wide(&file.to_string_lossy()), wide(&params), wide(&dir.to_string_lossy()));
     unsafe {
         let mut info: ShellExecInfo = std::mem::zeroed();

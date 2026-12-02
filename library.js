@@ -126,6 +126,8 @@ const DISK = (() => {
       Object.assign(it, rest); await this.put(it);
     },
     async remove(it) {
+      // Windows app: the item's disc out of the virtual drive first, or its folder can't go to the Recycle Bin (Mac: nothing)
+      if (it.win && it.win.bottle) { try { await inv('win_release', { id: it.id }); } catch (e) {} }
       for (const f of [it.gameFile, it.coverFile, it.stateFile, it.win && it.win.bottle, it.mac && it.mac.dir]) if (f) { try { await inv('trash', { rel: f }); } catch (e) {} }
       delete (await load())[it.id]; await save();
     },

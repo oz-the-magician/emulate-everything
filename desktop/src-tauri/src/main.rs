@@ -950,6 +950,28 @@ async fn win_unpack(app: tauri::AppHandle, id: String, target: String) -> Result
     r.map(serde_json::Value::Array)
 }
 
+// What the installer put in: the program's name and uninstaller from Windows' list (Windows app; on the Mac nothing)
+#[tauri::command]
+async fn win_installed(id: String) -> Result<serde_json::Value, String> {
+    let b = root()?.join(wine::bottle_rel(&id));
+    tauri::async_runtime::spawn_blocking(move || winplat::installed_info(&b)).await.map_err(|e| e.to_string())
+}
+
+// Before deleting an item: its disc out of the virtual drive (Windows app)
+#[tauri::command]
+async fn win_release(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    let p = wine_paths(&app)?;
+    tauri::async_runtime::spawn_blocking(move || winplat::release(&p, &id)).await.map_err(|e| e.to_string())
+}
+
+// Deleting an item whose program Windows has in its list of installed programs: its own uninstaller first
+#[tauri::command]
+async fn win_uninstall(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    let p = wine_paths(&app)?;
+    if let Ok(r) = root() { retro::log_open(&r.join("engine-log.txt"), "Windows · удаление программы"); }
+    tauri::async_runtime::spawn_blocking(move || winplat::uninstall(&p, &id)).await.map_err(|e| e.to_string())?
+}
+
 // "Close by force": ends everything running in this item's Windows
 #[tauri::command]
 async fn win_kill(app: tauri::AppHandle, id: String) -> Result<(), String> {
@@ -967,7 +989,7 @@ fn main() {
                 if let Some(w) = app.get_webview_window("overlay") { let _ = w.emit("toggle", ()); }
             }
         }).build())
-        .invoke_handler(tauri::generate_handler![lib_root, read_text, write_text, write_bytes, trash, reveal, take_opened, read_external, launch_native, extract_game, split_installers,
+        .invoke_handler(tauri::generate_handler![lib_root, read_text, write_text, write_bytes, trash, reveal, take_opened, read_external, launch_native, extract_game, split_installers, win_installed, win_release, win_uninstall,
             core_start, core_frame, core_input, core_pause, core_stop, core_status, core_log, win_fullscreen,
             win_prepare, win_exes, win_size, win_run, win_kill, win_unpack, win_inspect, mac_open, open_report, lib_http])
         .build(tauri::generate_context!())

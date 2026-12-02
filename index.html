@@ -635,7 +635,9 @@ function exeName(path) { return path.split('\\').pop(); }
 // (C:\Program Files (x86)\Unigine\Heaven Benchmark 4.0\bin\browser_x86.exe → «Heaven Benchmark 4.0»)
 function progTitle(path) {
   const generic = /^(bin|bin32|bin64|x86|x64|win32|win64|binaries|program|programs|app|game|games|system|data|release|launcher|[a-z]:|program files.*|users|appdata|local|roaming|windows|prog|files|documents)$/i;
-  const dirs = path.split('\\').slice(0, -1).reverse();
+  // a program installed into the library (…\\Windows\\w-…\\app\\…): only the folders below the item's own folder count
+  const parts = path.split('\\').slice(0, -1), wi = parts.findIndex(x => /^w-[0-9a-f]+$/i.test(x));
+  const dirs = (wi >= 0 ? parts.slice(wi + 1) : parts).reverse();
   const d = dirs.find(x => x && !generic.test(x) && !/^w-[0-9a-f]+$/i.test(x) && x !== 'Emulate Everything');
   return d || exeName(path).replace(/\.(exe|bat|cmd)$/i, '');
 }
@@ -717,10 +719,13 @@ async function winPlay(g) {
       const pick = await choose(g, list, 'Что запускать?', 'Нашли несколько программ. Выберите главную&nbsp;— обычно это файл с&nbsp;названием программы. Выбор запомним, поменять можно здесь же.');
       if (!pick) { winBusy(g, null); return; }
       await winSave(g, { exe: pick.path });
-      // the file was an installer: from now on the card is the installed program («Notepad++», not «npp.8.6.Installer.x64»)
-      // — only while the title is still the one made from the file name
-      if (w.kind === 'exe' && g.win.installed && g.title === cleanTitle(g.name)) {
-        const t = progTitle(pick.path);
+      // Windows app: what the installer put in — its name and uninstaller from Windows' own list of programs
+      let info = null;
+      if (isWinApp() && g.win.installed) { try { info = await inv('win_installed', { id: g.id }); if (info) await winSave(g, { uninst: info }); } catch (e) {} }
+      // the file was an installer (or a disc with one): from now on the card is the installed program
+      // («Notepad++», not «npp.8.6.Installer.x64») — only while the title is still the one made from the file name
+      if ((w.kind === 'exe' || w.kind === 'disc') && g.win.installed && g.title === cleanTitle(g.name)) {
+        const t = (info && info.name) || (w.kind === 'exe' ? progTitle(pick.path) : null);
         if (t) { await LIB.patch(g.id, { title: t }); g.title = t; }
       }
       renderWinLaunch(g);
@@ -1159,7 +1164,12 @@ document.addEventListener('click', e => {
   if (!t) return;
   if (t.matches('[data-pick]')) $('pick').click();
   else if (t.matches('[data-del]')) { e.stopPropagation(); const g = games.find(x => x.id === decodeURIComponent(t.dataset.del));
-    confirmDlg(`Удалить «${g.title}»?`, `Файл${coverSize(g) || stateSize(g) ? ' вместе с&nbsp;обложкой и&nbsp;сохранением' : ''} ${LIB.isApp ? 'переместится в&nbsp;Корзину' : 'будет удалён из&nbsp;браузера'}, освободится ${fmtSize(itemSize(g))}.`, 'Удалить', async () => { await LIB.remove(g.id); if (view() === 'game') location.hash = '#library'; refresh(); }); }
+    // Windows app: a program its installer registered in Windows gets its own uninstaller first (the person decides)
+    const un = isWinApp() && g.win && g.win.uninst && g.win.uninst.uninstall ? g.win.uninst : null;
+    confirmDlg(`Удалить «${g.title}»?`, `Файл${coverSize(g) || stateSize(g) ? ' вместе с&nbsp;обложкой и&nbsp;сохранением' : ''} ${LIB.isApp ? 'переместится в&nbsp;Корзину' : 'будет удалён из&nbsp;браузера'}, освободится ${fmtSize(itemSize(g))}.`
+      + (un ? `<label class="chk" style="margin-top:14px"><input type="checkbox" id="dUn" checked> Сначала удалить программу «${un.name}» из&nbsp;Windows${un.external ? ' (она установлена в&nbsp;Program Files)' : ''}&nbsp;— откроется её деинсталлятор</label>` : ''), 'Удалить', async () => {
+      if (un && $('dUn') && $('dUn').checked) { toast('Открываю деинсталлятор…'); try { await inv('win_uninstall', { id: g.id }); } catch (err) { toast('Деинсталлятор не&nbsp;запустился: ' + err); } }
+      await LIB.remove(g.id); if (view() === 'game') location.hash = '#library'; refresh(); }); }
   else if (t.matches('[data-f]')) { filter = t.dataset.f; renderLibrary(); }
   else if (t.matches('nav a')) location.hash = t.dataset.v === 'home' ? '' : '#' + t.dataset.v;
   else if (t.matches('.card')) location.hash = '#game/' + t.dataset.id;
