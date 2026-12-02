@@ -11,3 +11,5 @@ body{font-family:Onest,system-ui,sans-serif}
 .btn.pri:hover{background:var(--copper-hover)}
 #msg .btn{background:var(--fill);color:var(--ink);border-color:var(--line-strong)}
 #msg h2{font-weight:400}
+/* full screen is black in both themes: in the light theme, messages get the page background so their dark text stays readable */
+:root[data-theme="light"] #msg{background:var(--bg);color:var(--ink)}

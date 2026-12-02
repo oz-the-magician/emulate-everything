@@ -4,8 +4,17 @@ const IS_APP = !!(window.__TAURI__ && window.__TAURI__.core);
 // The one place for the version shown to people (header, «Что работает», problem reports). Keep in step with desktop/src-tauri/tauri.conf.json
 const APP_VERSION = '0.1';
 
-const EXT_SYS = { nes:'NES', sfc:'SNES', smc:'SNES', n64:'Nintendo 64', z64:'Nintendo 64', v64:'Nintendo 64', gb:'Game Boy', gbc:'Game Boy Color', gba:'GBA',
-  md:'Mega Drive', gen:'Mega Drive', smd:'Mega Drive', sms:'Master System', gg:'Game Gear', '32x':'32X', a26:'Atari 2600', exe:'DOS', com:'DOS', cso:'PSP', pbp:'PSP' };
+// On adding, the system is guessed from the extension and written with the table's full name (systems.js), so the keys
+// and the icon are there right away. Disc images and .bat are left to the player (cue/chd: PS1 or Sega CD; pbp: PSP here).
+const EXT_SYS = (() => {
+  const m = {};
+  for (const [e, id] of Object.entries(SYS.EXT)) if (!['cue', 'chd', 'pbp', 'bat'].includes(e)) m[e] = SYS.PLAYER[id].name;
+  return Object.assign(m, { exe: 'DOS', com: 'DOS', cso: 'PSP', pbp: 'PSP' });
+})();
+// older versions wrote short names on adding («NES», «Mega Drive») — read them as the table's names
+const OLD_SYS = { 'NES': 'NES / Dendy', 'SNES': 'Super Nintendo', 'Game Boy': 'Game Boy / Color', 'Game Boy Color': 'Game Boy / Color',
+  'GBA': 'Game Boy Advance', 'Mega Drive': 'Sega Mega Drive', 'Master System': 'Sega Master System', 'Game Gear': 'Sega Game Gear', '32X': 'Sega 32X' };
+const oldSys = it => !!(it && OLD_SYS[it.sys]) && !!(it.sys = OLD_SYS[it.sys]);
 // Anything recorded as a Windows system («Windows», «Windows 95 и новее», «Windows 3.x») goes to the Windows screen
 const isWinSys = s => /^Windows/.test(s || '');
 const guessSys = n => EXT_SYS[(n.split('.').pop() || '').toLowerCase()] || null;
@@ -24,8 +33,8 @@ const IDB = (() => {
     const q = fn(s); if (q) q.onsuccess = () => out = q.result;
     t.oncomplete = () => ok(out); t.onerror = () => no(t.error); }); };
   return {
-    async all() { return (await tx('readonly', s => s.getAll())) || []; },
-    async get(id) { return tx('readonly', s => s.get(id)); },
+    async all() { const l = (await tx('readonly', s => s.getAll())) || []; for (const it of l) if (oldSys(it)) await this.put(it); return l; },
+    async get(id) { const it = await tx('readonly', s => s.get(id)); if (oldSys(it)) await this.put(it); return it; },
     async put(item) { await tx('readwrite', s => s.put(item)); },
     async addFile(item, file) { item.blob = file; await this.put(item); },
     async patch(it, fields) {
@@ -48,11 +57,12 @@ const DISK = (() => {
     if (index) return index;
     root = await inv('lib_root');
     try { index = JSON.parse(await inv('read_text', { rel: 'library.json' })) || {}; } catch (e) { index = {}; }
-    // older libraries: folder «Игры» is now «Файлы»; long Windows names («Windows 95 и новее») are just «Windows»
+    // older libraries: folder «Игры» is now «Файлы»; long Windows names («Windows 95 и новее») are just «Windows»; short console names → full
     let fixed = false;
     for (const it of Object.values(index)) {
       if (it.gameFile && it.gameFile.startsWith('Игры/')) { it.gameFile = 'Файлы/' + it.gameFile.slice(5); fixed = true; }
       if (isWinSys(it.sys) && it.sys !== 'Windows') { it.sys = 'Windows'; fixed = true; }
+      if (oldSys(it)) fixed = true;
     }
     if (fixed) await save();
     return index;
@@ -167,8 +177,8 @@ async function makeCover(file) {
   c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
   return new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.85));
 }
-// Native-engine systems (desktop app only)
-const NATIVE_ENGINE = { PSP: "ppsspp" };
+// Native-engine systems (desktop app only): systems.js
+const NATIVE_ENGINE = SYS.NATIVE;
 // Looks at a small piece of a disc image to tell PSP apart (the image is never read whole)
 async function sniffDisc(file) {
   if (!/\.(iso|bin|img)$/i.test(file.name) || file.size < 0x8100) return null;
@@ -436,9 +446,7 @@ const PADCTL = (() => {
     n64:  P({ 19: 'ArrowUp', 17: 'ArrowLeft', 18: 'ArrowDown', 16: 'ArrowRight', 4: 'T', 6: 'F', 5: 'G', 7: 'H', 23: 'I', 21: 'J', 22: 'K', 20: 'L', 0: 'X', 1: 'Z', 12: 'Space', 10: 'Q', 11: 'E', 3: 'Enter' },
             { 19: 'W', 17: 'A', 18: 'S', 16: 'D', 4: 'T', 6: 'F', 5: 'G', 7: 'H', 23: 'ArrowUp', 21: 'ArrowLeft', 22: 'ArrowDown', 20: 'ArrowRight', 0: 'K', 1: 'J', 12: 'Space', 10: 'Q', 11: 'E', 3: 'Enter' }),
   };
-  const KIND = { 'NES / Dendy': 'two', 'Game Boy / Color': 'two', 'Sega Game Gear': 'two', 'Atari 2600': 'two', 'Atari 7800': 'two', 'Atari Lynx': 'two',
-    'PC Engine': 'two', 'Neo Geo Pocket': 'two', 'WonderSwan': 'two', 'ColecoVision': 'two', 'Super Nintendo': 'snes', 'Game Boy Advance': 'gba',
-    'Sega Mega Drive': 'md', 'Sega 32X': 'md', 'Sega CD': 'md', 'Sega Master System': 'sms', 'PlayStation': 'psx', 'Nintendo 64': 'n64' };
+  const KIND = SYS.PAD; // layout kind per system: systems.js
   // final map for a file: its preset, then its own keys (an own key is taken away from other buttons)
   function map(kind, ctl) {
     const c = ctl || {}, ps = PRESETS[kind]; if (!ps) return null;

@@ -207,3 +207,6 @@ a.lnk{color:inherit;text-decoration:underline;text-underline-offset:3px}
 .srow b{display:flex;align-items:center;gap:10px}
 .ver{font-size:13px;color:var(--g3);white-space:nowrap;margin-left:-16px}
 @media (max-width:760px){ .ver{display:none} }
+/* the gamepad button under a key tile (index.html gpHint) */
+.kt .gpd{font-style:normal;display:flex;align-items:center;gap:4px;height:18px;font-size:12px;line-height:1;color:var(--ink-soft);white-space:nowrap}
+.kt .gpd svg{flex:none}

@@ -161,6 +161,7 @@
 <div id="diag"></div>
 <div id="dbg"><header><b>Журнал отладки</b><button id="dbgCopy" type="button">Скопировать</button><button id="dbgMin" type="button">Свернуть</button></header><div id="dbgLog"></div></div>
 
+<script src="systems.js"></script>
 <script src="icons.js"></script>
 <script src="library.js"></script>
 <script src="report.js"></script>
@@ -200,34 +201,10 @@ REPORT.ctx = () => { const t = ($('title') && $('title').textContent) || '';
   return t ? { title: t } : null; };
 
 // ---------- системы ----------
-const SYSTEMS = {
-  nes:      {name:'NES / Dendy',            engine:'ejs', core:'nes'},
-  snes:     {name:'Super Nintendo',         engine:'ejs', core:'snes'},
-  n64:      {name:'Nintendo 64',            engine:'ejs', core:'n64'},
-  gb:       {name:'Game Boy / Color',       engine:'ejs', core:'gb'},
-  gba:      {name:'Game Boy Advance',       engine:'ejs', core:'gba'},
-  md:       {name:'Sega Mega Drive',        engine:'ejs', core:'segaMD'},
-  sms:      {name:'Sega Master System',     engine:'ejs', core:'segaMS'},
-  gg:       {name:'Sega Game Gear',         engine:'ejs', core:'segaGG'},
-  s32x:     {name:'Sega 32X',               engine:'ejs', core:'sega32x'},
-  segacd:   {name:'Sega CD',                engine:'ejs', core:'segaCD', bios:'segacd'},
-  psx:      {name:'PlayStation',            engine:'ejs', core:'psx'},
-  a2600:    {name:'Atari 2600',             engine:'ejs', core:'atari2600'},
-  a7800:    {name:'Atari 7800',             engine:'ejs', core:'atari7800'},
-  lynx:     {name:'Atari Lynx',             engine:'ejs', core:'lynx', bios:'lynx'},
-  pce:      {name:'PC Engine',              engine:'ejs', core:'pce'},
-  ngp:      {name:'Neo Geo Pocket',         engine:'ejs', core:'ngp'},
-  ws:       {name:'WonderSwan',             engine:'ejs', core:'ws'},
-  coleco:   {name:'ColecoVision',           engine:'ejs', core:'coleco', bios:'coleco'},
-  dos:      {name:'DOS',                    engine:'jsdos'},
-  win16:    {name:'Windows 3.x',            engine:'none'},
-  win32:    {name:'Windows 95 и новее',     engine:'none'},
-};
+const SYSTEMS = SYS.PLAYER; // id → { name, engine, core, bios }: systems.js
 // name stored in the library: every Windows variant is just «Windows» (the app routes by it)
 const libSys = k => SYSTEMS[k].engine === 'none' ? 'Windows' : SYSTEMS[k].name;
-const EXT = {nes:'nes',fds:'nes',sfc:'snes',smc:'snes',n64:'n64',z64:'n64',v64:'n64',gb:'gb',gbc:'gb',gba:'gba',
-  md:'md',gen:'md',smd:'md',sms:'sms',gg:'gg','32x':'s32x',a26:'a2600',a78:'a7800',lnx:'lynx',pce:'pce',
-  ngp:'ngp',ngc:'ngp',ws:'ws',wsc:'ws',col:'coleco',cue:'psx',chd:'psx',pbp:'psx',exe:'dos',com:'dos',bat:'dos'};
+const EXT = SYS.EXT; // extension → id: systems.js
 
 // ---------- утилиты ----------
 const $ = id => document.getElementById(id);
@@ -584,8 +561,8 @@ function renderPad(sysKey){
 // We read the gamepad ourselves (like the keyboard) instead of the engine's own handler: Chrome gives some gamepads
 // (e.g. 8BitDo in D-input mode) a "raw" layout — other button numbers, the D-pad as one hat axis — and the engine
 // would ignore them; the engine also loses a gamepad whose browser number isn't 0.
-// standard Gamepad buttons → engine buttons (same choice the engine makes itself: south = A, east = B, west = X, north = Y)
-const STD_TO_EJS = [8, 0, 9, 1, 10, 11, 12, 13, 2, 3, 14, 15, 4, 5, 6, 7];
+// standard Gamepad buttons → engine buttons: by position, like the console's own pad, per system (systems.js, SYS.gp)
+let STD_TO_EJS = SYS.gp(null), GP_KIND;
 const EJS_NAME = {0:'B',1:'Y',2:'SELECT',3:'START',4:'↑',5:'↓',6:'←',7:'→',8:'A',9:'X',10:'L',11:'R',12:'L2',13:'R2',14:'L3',15:'R3'};
 // "raw" layouts: raw button → standard button, right-stick axes, hat axis (D-pad)
 const RAW_PADS = [
@@ -622,6 +599,8 @@ function gpLoop() {
   const want = {}; // engine button → value
   for (let i = 0; i < 24; i++) want[i] = 0;
   const analog = picked && ANALOG_SYS.has(picked.sys);
+  const kind = picked && ((SYS.TABLE.find(r => r.id === picked.sys) || {}).pad || null);
+  if (kind !== GP_KIND) { GP_KIND = kind; STD_TO_EJS = SYS.gp(kind); }
   for (const g of (navigator.getGamepads ? navigator.getGamepads() : [])) {
     if (!g || !g.connected) continue;
     if (!GP_SEEN[g.id]) { GP_SEEN[g.id] = 1; dlog('Геймпад: ' + g.id + ' · раскладка ' + (g.mapping === 'standard' ? 'стандартная' : 'своя (' + rawProfile(g).name + ')') + ' · кнопок ' + g.buttons.length + ', осей ' + g.axes.length, 'ok'); }

@@ -22,6 +22,7 @@
 <link rel="stylesheet" href="fonts.css">
 <link rel="stylesheet" href="theme.css">
 <link rel="stylesheet" href="ui.css">
+<script src="systems.js"></script>
 <script src="icons.js"></script>
 <script src="library.js"></script>
 <script src="covers.js"></script>
@@ -90,8 +91,8 @@ function renderHome() {
     <div class="drop">${ic('file-up', 44, 1.5)}<b>Перетащите файл сюда</b>
       <button class="btn pri" data-pick>${ic('upload', 18)}Выбрать файл</button></div>
     ${recent.length ? `<div><p class="label">Недавние</p><div class="recent">${recent.map(g => `<div style="width:160px;flex:none">${cardHTML(g)}</div>`).join('')}</div></div>` : ''}
-    <div><p class="label">${LIB.isApp ? 'Приставки и&nbsp;DOS' : 'Работает в&nbsp;браузере'}</p><div class="chips">${['NES','SNES','Nintendo 64','Game Boy','GBA','Mega Drive','Master System','Game Gear','32X','Sega CD','PlayStation','Atari 2600','DOS'].map(s => `<span>${s}</span>`).join('')}</div></div>
-    <div><p class="label">${LIB.isApp ? 'PlayStation&nbsp;2, PSP и&nbsp;Windows' : 'В&nbsp;приложении для&nbsp;Mac и&nbsp;Windows'}</p><div class="chips">${['PSP','PlayStation 2','Игры и программы для Windows'].map(s => `<span>${s}</span>`).join('')}</div></div>
+    <div><p class="label">${LIB.isApp ? 'Приставки и&nbsp;DOS' : 'Работает в&nbsp;браузере'}</p><div class="chips">${SYS.chips(false).map(s => `<span>${s}</span>`).join('')}</div></div>
+    <div><p class="label">${LIB.isApp ? 'PlayStation&nbsp;2, PSP и&nbsp;Windows' : 'В&nbsp;приложении для&nbsp;Mac и&nbsp;Windows'}</p><div class="chips">${SYS.chips(true).map(s => `<span>${s}</span>`).join('')}</div></div>
     <div class="steps">
       <div><div class="num">1</div><b>Бросьте файл</b><span class="muted" style="font-size:13px">Ром, образ диска или архив zip, RAR, 7z.</span></div>
       <div><div class="num">2</div><b>Мы узнаём систему</b><span class="muted" style="font-size:13px">Сами, по&nbsp;содержимому файла.</span></div>
@@ -135,7 +136,7 @@ function fmtDate(t) { return t ? new Date(t).toLocaleString('ru-RU', { day: 'num
 function renderGame(id) {
   const g = games.find(x => x.id === id);
   if (!g) { location.hash = '#library'; return; }
-  if (isWinApp() && launchSys(g) && !isWinSys(g.sys)) { renderSoon(g); return; }
+  if (soonHere(g)) { renderSoon(g); return; }
   if (LIB.isApp && g.sys === 'Mac') { renderMacLaunch(g); return; }
   if (LIB.isApp && isWinSys(g.sys)) { renderWinLaunch(g); return; }
   if (LIB.isApp && CORE_ENGINES[launchSys(g)]) { renderLaunch(id); return; }
@@ -157,14 +158,19 @@ function renderGame(id) {
   if ($('dCompat')) $('dCompat').onchange = e => LIB.patch(g.id, { compat: e.target.checked });
 }
 // The app on Windows: consoles, DOS and Windows programs work there; PSP and PS2 come next
-function isWinApp() { return LIB.isApp && /Win/i.test(navigator.platform || navigator.userAgent); }
+function isWinApp() { return SYS.here() === 'win'; }
+// a file of the app's own systems (PSP, PS2 …) that this computer can't run yet: the table says where each one runs (systems.js)
+function soonHere(g) { const r = SYS.appRow(g.sys); return SYS.here() !== 'web' && !!r && !SYS.how(r); }
 function fileMgr() { return isWinApp() ? 'Проводнике' : 'Finder'; }
+// (a program for the Mac is not «soon» on Windows — it never runs there, and the screen says so honestly)
 function renderSoon(g) {
+  const mac = (SYS.appRow(g.sys) || {}).id === 'mac';
   $('view').innerHTML = cardShell(g, {
     sub: g.sys || 'Система определится при&nbsp;первом запуске',
     acts: `<button class="btn pri big" disabled style="opacity:.5">${ic('play', 20)}Запустить</button>`,
-    after: `<p class="muted">В&nbsp;версии для&nbsp;Windows такие файлы пока не&nbsp;запускаются&nbsp;— это следующие шаги. На&nbsp;Mac они уже работают.</p>`,
-    line: notePanel('Управление', 'monitor-check', 'Скоро в&nbsp;версии для&nbsp;Windows') });
+    after: mac ? `<p class="muted">Это программа для&nbsp;Mac. На&nbsp;Windows она не&nbsp;запускается&nbsp;— откройте её в&nbsp;Emulate Everything на&nbsp;Mac.</p>`
+      : `<p class="muted">В&nbsp;версии для&nbsp;Windows такие файлы пока не&nbsp;запускаются&nbsp;— это следующие шаги. На&nbsp;Mac они уже работают.</p>`,
+    line: notePanel('Управление', 'monitor-check', mac ? 'На&nbsp;Windows не&nbsp;запускается' : 'Скоро в&nbsp;версии для&nbsp;Windows') });
   bindCard(g);
 }
 // The common frame of the file screen
@@ -226,23 +232,17 @@ function notePanel(label, icon, text) {
 function renderAbout() {
   const row = (name, files, note, k) => `<div class="srow"><b><i class="sic">${k ? ic('sys-' + k, 18, 1) : sysIc(name)}</i>${name}</b><span class="muted">${files}</span><span>${note || ''}</span></div>`;
   const bios = '<em class="btag">свой BIOS</em>';
+  // one line per system, from the table (systems.js): name, files, BIOS or a side note
+  const rows = f => SYS.TABLE.filter(f).map(r => row(r.label || r.name, r.files, r.bios ? bios : r.note ? `<span class="muted">${r.note}</span>` : '', r.icon)).join('');
   $('view').innerHTML = `<div class="detail about">
     <div><h1>Что работает</h1>
       <p class="muted" style="margin:0 0 6px; font-size:14px">Версия: бета ${APP_VERSION}</p>
       <p class="lead">Emulate Everything&nbsp;— бета-версия. Основное уже работает, но&nbsp;ошибки возможны. Здесь честно написано, что поддерживается, а&nbsp;что пока нет.</p></div>
     <section><p class="label">Работает в&nbsp;браузере${LIB.isApp ? ' и&nbsp;в&nbsp;приложении' : ''}</p><div class="slist">
-      ${row('NES / Dendy', '.nes, .fds')}${row('Super Nintendo', '.sfc, .smc')}${row('Nintendo 64', '.n64, .z64, .v64')}
-      ${row('Game Boy / Color', '.gb, .gbc')}${row('Game Boy Advance', '.gba')}${row('Sega Mega Drive', '.md, .gen, .smd, .bin')}
-      ${row('Sega Master System', '.sms')}${row('Sega Game Gear', '.gg')}${row('Sega 32X', '.32x')}
-      ${row('Sega CD', '.cue + .bin, .chd', bios)}${row('PlayStation', '.cue + .bin, .chd, .pbp', '<span class="muted">BIOS не&nbsp;обязателен</span>')}
-      ${row('Atari 2600', '.a26')}${row('Atari 7800', '.a78')}${row('Atari Lynx', '.lnx', bios)}
-      ${row('PC Engine', '.pce')}${row('Neo Geo Pocket', '.ngp, .ngc')}${row('WonderSwan', '.ws, .wsc')}${row('ColecoVision', '.col', bios)}
-      ${row('DOS', '.exe, .com, .bat или&nbsp;архив с&nbsp;программой')}</div>
+      ${rows(r => r.page && r.icon)}</div>
       <p class="muted small">Любой из&nbsp;этих файлов можно положить и&nbsp;в&nbsp;архив zip, RAR или&nbsp;7z&nbsp;— он&nbsp;распакуется сам. Систему мы узнаём по&nbsp;содержимому файла, а&nbsp;не&nbsp;только по&nbsp;его окончанию.</p></section>
     <section><p class="label">${LIB.isApp ? 'Только в&nbsp;приложении' : 'Только в&nbsp;приложении для&nbsp;Mac (скоро)'}</p><div class="slist">
-      ${row('PSP', '.iso, .cso, .pbp')}${row('PlayStation 2', 'образ диска .iso, .chd', bios)}
-      ${row('Программы и&nbsp;игры для&nbsp;Windows', '.exe, установщики, архивы', '<span class="muted">через Wine, DirectX до&nbsp;11</span>', 'win')}
-      ${row('Программы для&nbsp;Mac', '.app в&nbsp;архиве zip', '', 'mac')}</div></section>
+      ${rows(r => !r.page)}</div></section>
     <section><p class="label">Не&nbsp;поддерживается</p>
       <p class="small">Nintendo начиная с&nbsp;GameCube, Wii и&nbsp;DS, а&nbsp;также PlayStation&nbsp;3, 4 и&nbsp;5. Чтобы их запускать, нужно обходить защиту, а&nbsp;этого мы не&nbsp;делаем.</p></section>
     <section><p class="label">Известные ограничения</p><ul class="small lim">
@@ -404,12 +404,11 @@ function ctlLegend(sys, map) {
 }
 // Which native system a game belongs to: PSP, PS2 (also big discs not recognised exactly — in practice PS2), or none
 function launchSys(g) {
-  if (isWinSys(g.sys)) return 'Windows';
-  if (NATIVE_ENGINE[g.sys]) return g.sys;
-  return /PS2|Большой образ/.test(g.sys || '') ? 'PS2' : null;
+  const r = SYS.appRow(g.sys);
+  return r && r.id !== 'mac' ? r.name : null;
 }
 // Built-in engines per system: the first one is used by «Запустить», the others are offered as a test link
-const CORE_ENGINES = { PSP: [['ppsspp', 'PPSSPP']], PS2: [['pcee2', 'PCEE2'], ['play', 'Play!']] };
+const CORE_ENGINES = SYS.ENGINES; // systems.js
 // ---- key line under the cover: whole tiles only, split into pages that fit the line; arrows turn pages, counter "1–10 из 17"
 let kMem = { id: null, page: 0 };
 function kLine(id) {
@@ -454,12 +453,37 @@ function keyPanel(g, sys) {
     ...rest.filter(([a]) => a === 'start' || a === 'select' || a === '2' || a === '3').map(([a, l]) => [l, [[a, l]]])];
   const under = presets.length > 1 ? `<div class="seg">${presets.map(([pid, name, hint]) => `<button data-preset="${pid}" class="${pid === cm.preset ? 'on' : ''}" title="${hint}">${name}</button>`).join('')}</div><span class="muted">${presets.find(x => x[0] === cm.preset)[2]}</span>` : '';
   return `<div class="kpanel">
-      <div class="khead"><p class="label">Клавиатура</p><span class="muted" id="kCount"></span></div>
+      <div class="khead"><p class="label">Клавиатура и&nbsp;геймпад</p><span class="muted" id="kCount"></span></div>
       <div class="kline"><button type="button" class="karr" id="kPrev" aria-label="Назад">${ic('chevron-left', 20)}</button>
-        <div class="ktrack" id="kTrack">${tiles.map(([l, acts, big]) => `<div class="kt${big ? ' big' : ''}"><i>${l}</i><b>${acts.map(([a, al]) => kbtn(a, l + (acts.length > 1 ? ' ' + al : ''))).join('')}</b></div>`).join('')}</div>
+        <div class="ktrack" id="kTrack">${tiles.map(([l, acts, big]) => `<div class="kt${big ? ' big' : ''}"><i>${l}</i><b>${acts.map(([a, al]) => kbtn(a, l + (acts.length > 1 ? ' ' + al : ''))).join('')}</b>${gpHint(sys, acts)}</div>`).join('')}</div>
         <button type="button" class="karr" id="kNext" aria-label="Дальше">${ic('chevron-right', 20)}</button></div>
       <div class="kunder">${under}<span class="kfill"></span>${Object.keys(over).length ? '<span class="muted">Свои клавиши для&nbsp;этого файла</span><button class="altlink" id="kReset">Сбросить</button>' : '<span class="muted">Нажмите на&nbsp;клавишу, чтобы поменять её только для&nbsp;этого файла.</span>'}</div>
     </div>`;
+}
+// The gamepad button under each tile (layout: systems.js): a diamond with the pressed face button, L1 / Start …, D-pad, stick
+const GP_TEXT = { 4: 'L1', 5: 'R1', 6: 'L2', 7: 'R2', 8: 'Select', 9: 'Start', 10: 'L3', 11: 'R3' };
+const gpSvg = inner => `<svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1" aria-hidden="true">${inner}</svg>`;
+const GP_FACE = [[9, 14.6], [14.6, 9], [3.4, 9], [9, 3.4]]; // bottom, right, left, top
+const gpFace = s => gpSvg(GP_FACE.map(([x, y], i) => i === s ? `<circle cx="${x}" cy="${y}" r="2.9" fill="currentColor" stroke="none"/>` : `<circle cx="${x}" cy="${y}" r="2.2" opacity=".55"/>`).join(''));
+const gpDpad = () => gpSvg('<path d="M7.2 2.5h3.6v4.7h4.7v3.6h-4.7v4.7H7.2v-4.7H2.5V7.2h4.7z"/>');
+const gpStick = side => gpSvg('<circle cx="9" cy="9" r="6.5"/><circle cx="9" cy="9" r="2.6" fill="currentColor" stroke="none"/>') + side;
+function gpHint(sys, acts) {
+  const a = acts[0][0], core = sys === 'PS2' || sys === 'PSP';
+  let html = '', title = '';
+  if (core) {
+    if (/^l[udlr]$/.test(a)) { html = gpStick(sys === 'PSP' ? '' : 'L'); title = 'левый стик'; }
+    else if (/^r[udlr]$/.test(a)) { html = gpStick('R'); title = 'правый стик'; }
+    else if (/^d[udlr]$/.test(a)) { html = gpDpad(); title = 'крестовина'; }
+    else if (a in GP_CORE) { const s = GP_CORE[a]; html = s < 4 ? gpFace(s) : GP_TEXT[s]; }
+  } else {
+    const n = +a, kind = sys.replace(/^c-/, '');
+    if (n >= 4 && n <= 7) { html = gpDpad(); title = kind === 'n64' ? 'крестовина' : 'крестовина и левый стик'; }
+    else if (n >= 16 && n <= 19) { html = gpStick('L'); title = 'левый стик'; }
+    else if (n >= 20 && n <= 23) { html = gpStick('R'); title = 'правый стик'; }
+    else { const ss = SYS.gp(kind).map((x, s) => x === n && s < 12 ? s : -1).filter(s => s >= 0);
+      html = ss.map(s => s < 4 ? gpFace(s) : GP_TEXT[s]).join('<span>·</span>'); }
+  }
+  return html ? `<em class="gpd" title="Геймпад${title ? ': ' + title : ''}">${html}</em>` : '';
 }
 // layer 2: preset; layer 3: click a key, then press the new one (only for this file)
 function bindKeyPanel(g, sys) {
