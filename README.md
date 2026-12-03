@@ -90,6 +90,10 @@ Emulate Everything is free software under the **GNU General Public License v3.0*
 | [DXMT](https://github.com/3Shain/dxmt) | DirectX 10/11 → Metal (app) | LGPL-2.1 |
 | [cnc-ddraw](https://github.com/FunkyFr3sh/cnc-ddraw) | stretching old DirectDraw games (app) | MIT |
 | [innoextract](https://github.com/dscharrer/innoextract) | unpacking Inno Setup installers (app) | zlib |
+| [otvdm / winevdm](https://github.com/otya128/winevdm) | Windows 3.1 (16-bit) programs (Windows app) | GPL-2.0 |
+| [Locale Emulator](https://github.com/xupefei/Locale-Emulator) | another country's Windows for one program (Windows app) | LGPL-3.0 |
+| [DxWrapper](https://github.com/elishacloud/dxwrapper) | old Direct3D 1–8 games → Direct3D 9 (Windows app) | zlib (some parts under other open licenses, see its License.txt) |
+| Microsoft Visual C++ runtime (`vcruntime140.dll`, 32-bit) | needed by otvdm (Windows app) | Microsoft Visual C++ Redistributable terms |
 | [Tauri](https://tauri.app) | desktop app shell | MIT / Apache-2.0 |
 | [libarchive.js](https://github.com/nika-begiashvili/libarchivejs) | RAR / 7z archives | MIT (libarchive: BSD) |
 | [JSZip](https://github.com/Stuk/jszip) 3.10.1 | zip archives | MIT (dual MIT / GPL-3.0) |

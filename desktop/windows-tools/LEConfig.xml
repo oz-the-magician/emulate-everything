@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Locale Emulator profiles used by Emulate Everything for Windows («Язык Windows»).
+     The cloud build puts this file next to LEProc.exe (engines\tools\le). The Guid values must match
+     le_profile() in desktop/src-tauri/src/winhost.rs. -->
+<LEConfig>
+  <Profiles>
+    <Profile Name="Emulate Everything: Japanese" Guid="ee0e0001-0000-4000-8000-000000000001" MainMenu="False">
+      <Parameter></Parameter>
+      <Location>ja-JP</Location>
+      <Timezone>Tokyo Standard Time</Timezone>
+      <RunAsAdmin>False</RunAsAdmin>
+      <RedirectRegistry>True</RedirectRegistry>
+      <IsAdvancedRedirection>False</IsAdvancedRedirection>
+      <RunWithSuspend>False</RunWithSuspend>
+    </Profile>
+    <Profile Name="Emulate Everything: Chinese (Simplified)" Guid="ee0e0001-0000-4000-8000-000000000002" MainMenu="False">
+      <Parameter></Parameter>
+      <Location>zh-CN</Location>
+      <Timezone>China Standard Time</Timezone>
+      <RunAsAdmin>False</RunAsAdmin>
+      <RedirectRegistry>True</RedirectRegistry>
+      <IsAdvancedRedirection>False</IsAdvancedRedirection>
+      <RunWithSuspend>False</RunWithSuspend>
+    </Profile>
+    <Profile Name="Emulate Everything: Chinese (Traditional)" Guid="ee0e0001-0000-4000-8000-000000000003" MainMenu="False">
+      <Parameter></Parameter>
+      <Location>zh-TW</Location>
+      <Timezone>Taipei Standard Time</Timezone>
+      <RunAsAdmin>False</RunAsAdmin>
+      <RedirectRegistry>True</RedirectRegistry>
+      <IsAdvancedRedirection>False</IsAdvancedRedirection>
+      <RunWithSuspend>False</RunWithSuspend>
+    </Profile>
+    <Profile Name="Emulate Everything: Korean" Guid="ee0e0001-0000-4000-8000-000000000004" MainMenu="False">
+      <Parameter></Parameter>
+      <Location>ko-KR</Location>
+      <Timezone>Korea Standard Time</Timezone>
+      <RunAsAdmin>False</RunAsAdmin>
+      <RedirectRegistry>True</RedirectRegistry>
+      <IsAdvancedRedirection>False</IsAdvancedRedirection>
+      <RunWithSuspend>False</RunWithSuspend>
+    </Profile>
+    <Profile Name="Emulate Everything: Russian" Guid="ee0e0001-0000-4000-8000-000000000005" MainMenu="False">
+      <Parameter></Parameter>
+      <Location>ru-RU</Location>
+      <Timezone>Russian Standard Time</Timezone>
+      <RunAsAdmin>False</RunAsAdmin>
+      <RedirectRegistry>True</RedirectRegistry>
+      <IsAdvancedRedirection>False</IsAdvancedRedirection>
+      <RunWithSuspend>False</RunWithSuspend>
+    </Profile>
+    <Profile Name="Emulate Everything: Western" Guid="ee0e0001-0000-4000-8000-000000000006" MainMenu="False">
+      <Parameter></Parameter>
+      <Location>en-US</Location>
+      <Timezone>W. Europe Standard Time</Timezone>
+      <RunAsAdmin>False</RunAsAdmin>
+      <RedirectRegistry>True</RedirectRegistry>
+      <IsAdvancedRedirection>False</IsAdvancedRedirection>
+      <RunWithSuspend>False</RunWithSuspend>
+    </Profile>
+  </Profiles>
+</LEConfig>

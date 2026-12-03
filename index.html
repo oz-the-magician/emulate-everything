@@ -233,7 +233,7 @@ function renderAbout() {
   const row = (name, files, note, k) => `<div class="srow"><b><i class="sic">${k ? ic('sys-' + k, 18, 1) : sysIc(name)}</i>${name}</b><span class="muted">${files}</span><span>${note || ''}</span></div>`;
   const bios = '<em class="btag">свой BIOS</em>';
   // one line per system, from the table (systems.js): name, files, BIOS or a side note
-  const rows = f => SYS.TABLE.filter(f).map(r => row(r.label || r.name, r.files, r.bios ? bios : r.note ? `<span class="muted">${r.note}</span>` : '', r.icon)).join('');
+  const rows = f => SYS.TABLE.filter(f).map(r => row(r.label || r.name, r.files, r.bios ? bios : (isWinApp() && r.noteWin) || r.note ? `<span class="muted">${(isWinApp() && r.noteWin) || r.note}</span>` : '', r.icon)).join('');
   $('view').innerHTML = `<div class="detail about">
     <div><h1>Что работает</h1>
       <p class="muted" style="margin:0 0 6px; font-size:14px">Версия: бета ${APP_VERSION}</p>
@@ -577,7 +577,7 @@ function winRun(g, target, note, untilMainExit) {
     const args = target === w.exe && (w.args || '').trim() ? w.args.trim() : null;
     // «Язык Windows»: chosen by hand, or found in the program itself (Авто); installers get it too — their texts are the same language
     const lang = w.lang && w.lang !== 'auto' ? w.lang : (w.langAuto || null);
-    try { await inv('win_run', { id: g.id, target, desktop: desk, args, stretch: w.stretch !== false, lang, title: g.title }); }
+    try { await inv('win_run', { id: g.id, target, desktop: desk, args, stretch: w.stretch !== false, old3d: w.old3d !== false, lang, title: g.title }); }
     catch (e) { winPhase = null; renderWinButtons(); no(e); return; }
     winRunning = g.id;
     winClosedP = new Promise(r => winWait = r);
@@ -622,11 +622,18 @@ function recExe(g, main) {
 const WIN_LANGS = [['auto', 'Авто'], ['west', 'Западный (английский и др.)'], ['ru', 'Русский'], ['ja', 'Японский'], ['zh', 'Китайский (упрощённый)'], ['tw', 'Китайский (традиционный)'], ['ko', 'Корейский']];
 // «Настройки запуска» — one folded block; its first line says what is in force now
 let winOptsOpen = false;
-const winLangName = v => v ? (WIN_LANGS.find(x => x[0] === v) || [0, v])[1].toLowerCase() : 'как на&nbsp;Маке';
+const winLangName = v => v ? (WIN_LANGS.find(x => x[0] === v) || [0, v])[1].toLowerCase() : (isWinApp() ? 'как в&nbsp;этой Windows' : 'как на&nbsp;Маке');
+// what the inspection found about the chosen program (only valid while it is still the chosen one)
+const winFound = w => w.inspectFor === w.exe;
+// Windows version: cnc-ddraw is for 2D games only; old 3D games (DirectX 1–8) get DxWrapper; Windows 3.1 programs have no language choice
+const winStretchShown = w => w.exe && w.ddraw && winFound(w) && !(isWinApp() && w.d3d);
+const winOld3dShown = w => isWinApp() && w.exe && winFound(w) && (w.d3d || w.d3d8);
+const winLangShown = w => w.exe && !(isWinApp() && winFound(w) && w.bits === 16);
 function winOptsSummary(w) {
   const lang = !w.lang || w.lang === 'auto' ? 'авто' + (w.inspectFor === w.exe ? ' (' + winLangName(w.langAuto) + ')' : '') : winLangName(w.lang);
-  const parts = isWinApp() ? [] : ['Язык: ' + lang];
-  if (w.ddraw && w.inspectFor === w.exe) parts.push('На&nbsp;весь экран: ' + (w.stretch !== false ? 'да' : 'нет'));
+  const parts = winLangShown(w) ? ['Язык: ' + lang] : [];
+  if (winStretchShown(w)) parts.push('На&nbsp;весь экран: ' + (w.stretch !== false ? 'да' : 'нет'));
+  if (winOld3dShown(w)) parts.push('Старое 3D: ' + (w.old3d !== false ? 'да' : 'нет'));
   parts.push('Параметры: ' + ((w.args || '').trim() ? (w.args.trim().length > 24 ? w.args.trim().slice(0, 24).replace(/</g, '&lt;') + '…' : w.args.trim().replace(/</g, '&lt;')) : 'нет'));
   return parts.join(' · ');
 }
@@ -801,7 +808,7 @@ function renderMacLaunch(g) {
     if ($('mPlay')) renderMacLaunch(g);
   };
 }
-const INSPECT_V = 2;   // 2: DirectDraw through the program's own libraries, Russian text in files next to the program
+const INSPECT_V = 3;   // 2: DirectDraw through the program's own libraries, Russian text in files next to the program; 3: old 3D (d3d, d3d8) and 16/32/64-bit
 function renderWinLaunch(g) {
   const w = g.win || {};
   $('view').innerHTML = cardShell(g, {
@@ -816,10 +823,11 @@ function renderWinLaunch(g) {
           ${w.exe || !IS_MAC ? `<details class="wopts" id="wOpts" ${winOptsOpen ? 'open' : ''}>
             <summary><span class="label" style="margin:0">Настройки запуска</span><span class="muted" id="wOptsSum">${winOptsSummary(w)}</span>${ic('chevron-down', 18)}</summary>
             <div class="wopts-body">
-          ${w.exe && !isWinApp() ? `<div><p class="label">Язык Windows</p>
+          ${winLangShown(w) ? `<div><p class="label">Язык Windows</p>
             <select id="wLang">${WIN_LANGS.map(([v, t]) => `<option value="${v}" ${(w.lang || 'auto') === v ? 'selected' : ''}>${v === 'auto' ? 'Авто' + (w.inspectFor === w.exe ? '&nbsp;— ' + winLangName(w.langAuto) : '') : t}</option>`).join('')}</select>
-            <p class="khint">Для старых программ, сделанных для Windows другой страны: если вместо букв видны «кракозябры», выберите язык программы.</p></div>` : ''}
-          ${w.exe && w.ddraw && w.inspectFor === w.exe ? `<div><label class="chk"><input type="checkbox" id="wStretch" ${w.stretch !== false ? 'checked' : ''}> Растягивать на&nbsp;весь экран&nbsp;— старая игра рисует маленькую картинку (640×480 и&nbsp;т.&nbsp;п.), растянем её с&nbsp;сохранением пропорций</label></div>` : ''}
+            <p class="khint">${isWinApp() && winFound(w) && w.bits === 64 ? 'Это 64-битная программа: подменить для&nbsp;неё язык Windows нельзя, она запустится как есть.' : 'Для старых программ, сделанных для Windows другой страны: если вместо букв видны «кракозябры», выберите язык программы.'}</p></div>` : ''}
+          ${winStretchShown(w) ? `<div><label class="chk"><input type="checkbox" id="wStretch" ${w.stretch !== false ? 'checked' : ''}> Растягивать на&nbsp;весь экран&nbsp;— старая игра рисует маленькую картинку (640×480 и&nbsp;т.&nbsp;п.), растянем её с&nbsp;сохранением пропорций</label></div>` : ''}
+          ${winOld3dShown(w) ? `<div><label class="chk"><input type="checkbox" id="wOld3d" ${w.old3d !== false ? 'checked' : ''}> Совместимость старого 3D&nbsp;— игра на&nbsp;DirectX ${w.d3d && w.d3d8 ? '1–8' : w.d3d ? '1–7' : '8'}: переведём её на&nbsp;более новый Direct3D 9 (DxWrapper). Выключите, если игре стало хуже</label></div>` : ''}
           ${w.exe ? `<div><p class="label">Параметры запуска</p>
             <label class="search"><input id="wArgs" placeholder="Обычно не&nbsp;нужны. Например: -windowed" value="${(w.args || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}" spellcheck="false" autocomplete="off"></label>
             <p class="khint">Особые настройки, которые программа получает при&nbsp;запуске&nbsp;— как в&nbsp;свойствах ярлыка Windows. Через пробел; текст с&nbsp;пробелами&nbsp;— в&nbsp;"кавычках".</p></div>` : ''}
@@ -838,11 +846,12 @@ function renderWinLaunch(g) {
   const sum = () => { if ($('wOptsSum')) $('wOptsSum').innerHTML = winOptsSummary(g.win || {}); };
   if ($('wOpts')) $('wOpts').ontoggle = e => { winOptsOpen = e.target.open; };
   if ($('wStretch')) $('wStretch').onchange = async e => { await winSave(g, { stretch: e.target.checked }); sum(); };
+  if ($('wOld3d')) $('wOld3d').onchange = async e => { await winSave(g, { old3d: e.target.checked }); sum(); };
   if ($('wLang')) $('wLang').onchange = async e => { await winSave(g, { lang: e.target.value }); sum(); };
   // what the chosen program is (old DirectDraw game? made for which country's Windows?) — checked once per program
   // INSPECT_V: raised when the checks learn new signs — programs checked earlier are looked at again once
   if (w.exe && (w.inspectFor !== w.exe || w.inspectV !== INSPECT_V)) inv('win_inspect', { id: g.id, target: w.exe }).then(async r => {
-    const exe = w.exe; await winSave(g, { ddraw: !!r.ddraw, langAuto: r.lang || null, inspectFor: exe, inspectV: INSPECT_V });
+    const exe = w.exe; await winSave(g, { ddraw: !!r.ddraw, d3d: !!r.d3d, d3d8: !!r.d3d8, bits: r.bits || null, langAuto: r.lang || null, inspectFor: exe, inspectV: INSPECT_V });
     if ($('wPlay') && $('wPlay').dataset.id === g.id && !winPhase) renderWinLaunch(g);   // still on this file's screen
   }).catch(() => {});
   if ($('wArgs')) {

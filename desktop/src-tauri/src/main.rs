@@ -757,8 +757,10 @@ async fn win_prepare(app: tauri::AppHandle, id: String, rel: String) -> Result<s
 async fn win_inspect(id: String, target: String) -> Result<serde_json::Value, String> {
     let b = root()?.join(wine::bottle_rel(&id));
     tauri::async_runtime::spawn_blocking(move || match winplat::to_unix(&b, &target) {
-        Some(f) => serde_json::json!({ "ddraw": wine::uses_ddraw(&f), "lang": wine::guess_lang(&f) }),
-        None => serde_json::json!({ "ddraw": false, "lang": null }),
+        // d3d: an old 3D game (DirectX 1–7), d3d8: Direct3D 8 — on Windows both get DxWrapper; bits: 16 / 32 / 64
+        Some(f) => serde_json::json!({ "ddraw": wine::uses_ddraw(&f), "lang": wine::guess_lang(&f),
+            "d3d": wine::uses_d3d7(&f), "d3d8": wine::uses_d3d8(&f), "bits": wine::exe_bits(&f) }),
+        None => serde_json::json!({ "ddraw": false, "lang": null, "d3d": false, "d3d8": false, "bits": null }),
     }).await.map_err(|e| e.to_string())
 }
 
@@ -848,12 +850,12 @@ async fn win_size(id: String) -> Result<u64, String> {
 
 // Starts a program in its bottle, in its own window; the page hears "win-closed" when everything in the bottle has ended
 #[tauri::command]
-fn win_run(app: tauri::AppHandle, id: String, target: String, desktop: Option<String>, args: Option<String>, stretch: Option<bool>, lang: Option<String>, title: String) -> Result<(), String> {
+fn win_run(app: tauri::AppHandle, id: String, target: String, desktop: Option<String>, args: Option<String>, stretch: Option<bool>, old3d: Option<bool>, lang: Option<String>, title: String) -> Result<(), String> {
     use std::sync::atomic::Ordering::SeqCst;
     if WIN_BUSY.swap(true, SeqCst) { return Err("уже открыта другая программа Windows — сначала закройте её".into()); }
     let p = match wine_paths(&app) { Ok(p) => p, Err(e) => { WIN_BUSY.store(false, SeqCst); return Err(e); } };
     retro::log_open(&root()?.join("engine-log.txt"), &format!("{} · {title} · {target}{}{}", if cfg!(windows) { "Windows" } else { "Wine" }, args.as_deref().filter(|a| !a.trim().is_empty()).map(|a| format!(" · параметры: {a}")).unwrap_or_default(), desktop.as_deref().map(|d| format!(" · окно {d}")).unwrap_or_default()));
-    let mut child = match winplat::run(&p, &id, &target, desktop.as_deref(), args.as_deref(), stretch.unwrap_or(true), lang.as_deref()) {
+    let mut child = match winplat::run(&p, &id, &target, desktop.as_deref(), args.as_deref(), stretch.unwrap_or(true), old3d.unwrap_or(true), lang.as_deref()) {
         Ok(c) => c,
         Err(e) => { WIN_BUSY.store(false, SeqCst); retro::wine_note(&format!("не запустилось: {e}")); return Err(e); }
     };

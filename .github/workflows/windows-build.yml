@@ -96,6 +96,41 @@ jobs:
           Set-Content -Path "$tools/licenses/cnc-ddraw.txt" -Value "cnc-ddraw by FunkyFr3sh - MIT License - https://github.com/FunkyFr3sh/cnc-ddraw" -Encoding utf8
           if (-not (Test-Path "$tools/cnc-ddraw/ddraw.dll") -or -not (Test-Path "$tools/innoextract.exe")) { throw "helpers missing" }
 
+      # Windows step 3.3, helpers for old programs (fixed versions, licenses next to them):
+      # otvdm (GPL-2.0) runs Windows 3.1 programs; Locale Emulator (LGPL-3.0) shows a program another country's
+      # Windows; DxWrapper (zlib) turns old Direct3D 1-8 into Direct3D 9. dgVoodoo2 is NOT bundled: its author
+      # does not allow it inside launchers for general use.
+      - name: Add the helpers for old Windows programs
+        shell: pwsh
+        run: |
+          $tools = "portable/Emulate Everything/engines/tools"
+          New-Item -ItemType Directory -Force "$tools/otvdm", "$tools/le", "$tools/dxwrapper/Stub", "dl" | Out-Null
+          Invoke-WebRequest -Uri "https://github.com/otya128/winevdm/releases/download/v0.9.0/otvdm-v0.9.0.zip" -OutFile dl/otvdm.zip
+          Invoke-WebRequest -Uri "https://github.com/xupefei/Locale-Emulator/releases/download/v2.5.0.1/Locale.Emulator.2.5.0.1.zip" -OutFile dl/le.zip
+          Invoke-WebRequest -Uri "https://github.com/elishacloud/dxwrapper/releases/download/v1.9.8700.25/dxwrapper.zip" -OutFile dl/dxwrapper.zip
+          Expand-Archive dl/otvdm.zip -DestinationPath dl/otvdm
+          Expand-Archive dl/le.zip -DestinationPath dl/le
+          Expand-Archive dl/dxwrapper.zip -DestinationPath dl/dxw
+          # otvdm: everything except its «install into Windows» files (the app runs it directly, Windows stays untouched)
+          Get-ChildItem dl/otvdm/otvdm-v0.9.0 | Where-Object { $_.Name -notmatch '^(install|installw\.inf|install\.inf|install\.lnk|uninstall\.reg)$' } |
+            ForEach-Object { Copy-Item -Recurse $_.FullName "$tools/otvdm/" }
+          # otvdm needs the 32-bit Visual C++ runtime; it goes next to it (app-local, allowed by Microsoft's redistribution terms)
+          if (Test-Path "C:/Windows/SysWOW64/vcruntime140.dll") { Copy-Item "C:/Windows/SysWOW64/vcruntime140.dll" "$tools/otvdm/" } else { Write-Warning "32-bit vcruntime140.dll not found on the build machine" }
+          Copy-Item dl/otvdm/otvdm-v0.9.0/LICENSE "$tools/licenses/otvdm-GPL-2.0.txt"
+          # Locale Emulator: only what starts a program (no settings window, no updater), plus our own profiles
+          Copy-Item dl/le/LEProc.exe, dl/le/LoaderDll.dll, dl/le/LocaleEmulator.dll, dl/le/LEVersion.xml "$tools/le/"
+          Copy-Item -Recurse dl/le/Lang "$tools/le/"
+          Copy-Item desktop/windows-tools/LEConfig.xml "$tools/le/"
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/xupefei/Locale-Emulator/v2.5.0.1/COPYING.LESSER" -OutFile "$tools/licenses/locale-emulator-LGPL-3.0.txt"
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/xupefei/Locale-Emulator/v2.5.0.1/COPYING" -OutFile "$tools/licenses/locale-emulator-GPL-3.0.txt"
+          # DxWrapper: the main library, its settings file and the two doors old 3D games use
+          Copy-Item dl/dxw/dxwrapper.dll, dl/dxw/dxwrapper.ini "$tools/dxwrapper/"
+          Copy-Item dl/dxw/Stub/ddraw.dll, dl/dxw/Stub/d3d8.dll "$tools/dxwrapper/Stub/"
+          Copy-Item dl/dxw/License.txt "$tools/licenses/dxwrapper.txt"
+          foreach ($f in "otvdm/otvdmw.exe", "le/LEProc.exe", "le/LEConfig.xml", "dxwrapper/dxwrapper.dll", "dxwrapper/Stub/ddraw.dll", "dxwrapper/Stub/d3d8.dll") {
+            if (-not (Test-Path "$tools/$f")) { throw "helper missing: $f" }
+          }
+
       - uses: actions/upload-artifact@v4
         with:
           name: Emulate-Everything-Windows-portable-${{ github.run_number }}

@@ -23,7 +23,7 @@ use std::process::Command;
 use std::sync::Mutex;
 
 pub use crate::wine::{bottle_rel, Paths};
-use crate::wine::{autorun_target, ext_of, helper_dir, is_cnc_ddraw, is_inno, looks_installer, safe_ascii, skip_exe, sort_cands, stretch_ini, uses_ddraw};
+use crate::wine::{autorun_target, ext_of, helper_dir, is_cnc_ddraw, is_inno, looks_installer, safe_ascii, skip_exe, sort_cands, stretch_ini, uses_d3d7, uses_d3d8, uses_ddraw};
 
 type Handle = *mut c_void;
 
@@ -51,6 +51,7 @@ extern "system" {
     fn GetExitCodeProcess(h: Handle, code: *mut u32) -> i32;
     fn GetProcessId(h: Handle) -> u32;
     fn GetLastError() -> u32;
+    fn GetACP() -> u32;
 }
 #[cfg_attr(windows, link(name = "user32"))]
 extern "system" {
@@ -498,7 +499,8 @@ fn stretch_setup(p: &Paths, bottle: &Path, file: &Path, on: bool) {
     let dll = dir.join("ddraw.dll");
     let mark = dir.join("ddraw.ee-stretch");
     let ini_mark = dir.join("ddraw.ee-ini");
-    if !on || !uses_ddraw(file) || !src.join("ddraw.dll").exists() {
+    // cnc-ddraw is for 2D games only: a 3D game (Direct3D 1–7) gets DxWrapper instead (old3d_setup)
+    if !on || !uses_ddraw(file) || uses_d3d7(file) || !src.join("ddraw.dll").exists() {
         if mark.exists() { let _ = std::fs::remove_file(&dll); let _ = std::fs::remove_file(&mark); crate::retro::wine_note("растягивание выключено: убрал cnc-ddraw"); }
         if ini_mark.exists() { let _ = std::fs::remove_file(dir.join("ddraw.ini")); let _ = std::fs::remove_file(&ini_mark); }
         return;
@@ -524,6 +526,96 @@ fn stretch_setup(p: &Paths, bottle: &Path, file: &Path, on: bool) {
     crate::retro::wine_note(if ok { "старая игра (DirectDraw): растягиваю на весь экран через cnc-ddraw" } else { "cnc-ddraw не удалось положить рядом с программой" });
 }
 
+
+/// Old 3D games (Direct3D 1–7 through DirectDraw, and Direct3D 8): DxWrapper (zlib, github.com/elishacloud/dxwrapper)
+/// next to the program turns their drawing into Direct3D 9, which today's graphics drivers handle well (old Direct3D
+/// often shows black screens, missing textures or crashes there). Same rules as cnc-ddraw: only inside the item's own
+/// folder, never over a library the program brought itself, taken away again when switched off.
+/// dxwrapper.ee-files lists what was put here, so only our own files are ever removed.
+fn old3d_setup(p: &Paths, bottle: &Path, file: &Path, on: bool) {
+    let src = p.tools.join("dxwrapper");
+    let Some(dir) = file.parent() else { return };
+    if !dir.starts_with(bottle) { return; }
+    let list = dir.join("dxwrapper.ee-files");
+    let ours: Vec<String> = std::fs::read_to_string(&list).unwrap_or_default().lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+    let remove_ours = |why: &str| {
+        if ours.is_empty() { return; }
+        for f in &ours { let _ = std::fs::remove_file(dir.join(f)); }
+        let _ = std::fs::remove_file(&list);
+        crate::retro::wine_note(why);
+    };
+    let d3d7 = uses_ddraw(file) && uses_d3d7(file);
+    let d3d8 = uses_d3d8(file);
+    if !on || !(d3d7 || d3d8) || !src.join("dxwrapper.dll").exists() {
+        remove_ours(if on { "DxWrapper больше не нужен: убрал" } else { "совместимость старого 3D выключена: убрал DxWrapper" });
+        return;
+    }
+    let mut stubs: Vec<&str> = Vec::new();
+    for (need, stub) in [(d3d7, "ddraw.dll"), (d3d8, "d3d8.dll")] {
+        if !need { continue; }
+        let here = dir.join(stub);
+        if here.exists() && !ours.iter().any(|f| f == stub) {
+            crate::retro::wine_note(&format!("у игры свой {stub} — DxWrapper для него не ставлю"));
+            continue;
+        }
+        stubs.push(stub);
+    }
+    if stubs.is_empty() { remove_ours("DxWrapper не нужен: у игры свои библиотеки"); return; }
+    let mut put: Vec<String> = Vec::new();
+    let mut ok = true;
+    for stub in &stubs {
+        ok &= std::fs::copy(src.join("Stub").join(stub), dir.join(stub)).is_ok();
+        put.push(stub.to_string());
+    }
+    // dxwrapper.dll is 8 MB: a hard link when the library and the app are on the same disk, a copy otherwise
+    let main = dir.join("dxwrapper.dll");
+    if !main.exists() || ours.iter().any(|f| f == "dxwrapper.dll") {
+        let _ = std::fs::remove_file(&main);
+        ok &= std::fs::hard_link(src.join("dxwrapper.dll"), &main).is_ok() || std::fs::copy(src.join("dxwrapper.dll"), &main).is_ok();
+        put.push("dxwrapper.dll".into());
+    }
+    // the settings: DxWrapper's own file with only the conversions this game needs switched on, and no log files
+    let ini = dir.join("dxwrapper.ini");
+    if !ini.exists() || ours.iter().any(|f| f == "dxwrapper.ini") {
+        let t = std::fs::read_to_string(src.join("dxwrapper.ini")).unwrap_or_default();
+        let t = t.lines().map(|l| {
+            let key = l.split('=').next().unwrap_or("").trim();
+            match key {
+                "Dd7to9" => format!("Dd7to9                     = {}", if stubs.contains(&"ddraw.dll") { 1 } else { 0 }),
+                "D3d8to9" => format!("D3d8to9                    = {}", if stubs.contains(&"d3d8.dll") { 1 } else { 0 }),
+                "DisableLogging" => "DisableLogging             = 1".into(),
+                _ => l.to_string(),
+            }
+        }).collect::<Vec<_>>().join("\r\n") + "\r\n";
+        ok &= std::fs::write(&ini, t).is_ok();
+        put.push("dxwrapper.ini".into());
+    }
+    // what was ours before stays ours (a later start may have found nothing new to put)
+    for f in &ours { if !put.contains(f) && dir.join(f).exists() { put.push(f.clone()); } }
+    let _ = std::fs::write(&list, put.join("\r\n") + "\r\n");
+    let what = stubs.iter().map(|s| if *s == "ddraw.dll" { "Direct3D 1–7" } else { "Direct3D 8" }).collect::<Vec<_>>().join(" и ");
+    crate::retro::wine_note(&if ok { format!("старая 3D-игра ({what}): DxWrapper переводит её на Direct3D 9") } else { "DxWrapper не удалось положить рядом с программой".to_string() });
+}
+
+// ---------- language (Locale Emulator) ----------
+
+/// «Язык Windows» for one program, without changing Windows itself: Locale Emulator (LGPL-3.0,
+/// github.com/xupefei/Locale-Emulator) starts the program so that it sees another country's Windows
+/// (code page, locale, time zone). Works for 32-bit programs only.
+/// The profiles are in engines\tools\le\LEConfig.xml (desktop/windows-tools/LEConfig.xml in the repository) —
+/// the numbers here must match the Guid values there.
+fn le_profile(lang: &str) -> Option<(&'static str, u32)> {
+    Some(match lang {
+        "ja" => ("ee0e0001-0000-4000-8000-000000000001", 932),
+        "zh" => ("ee0e0001-0000-4000-8000-000000000002", 936),
+        "tw" => ("ee0e0001-0000-4000-8000-000000000003", 950),
+        "ko" => ("ee0e0001-0000-4000-8000-000000000004", 949),
+        "ru" => ("ee0e0001-0000-4000-8000-000000000005", 1251),
+        "west" => ("ee0e0001-0000-4000-8000-000000000006", 1252),
+        _ => return None,
+    })
+}
+
 // ---------- starting ----------
 
 /// A folder name for what an installer installs: its file name without «setup», versions and platform words
@@ -536,17 +628,30 @@ fn prog_name(installer: &Path) -> String {
     if words.is_empty() { "program".into() } else { words.join(" ") }
 }
 
-/// Starts a program as it is. `desktop` and `lang` are Wine's settings and mean nothing here.
-pub fn run(p: &Paths, id: &str, target: &str, _desktop: Option<&str>, args: Option<&str>, stretch: bool, lang: Option<&str>) -> Result<Proc, String> {
+/// Starts a program as it is. `desktop` is Wine's setting and means nothing here.
+/// Helpers, when the program needs them: otvdm for Windows 3.1 programs, Locale Emulator for another country's
+/// Windows (`lang`), cnc-ddraw (`stretch`) for 2D and DxWrapper (`old3d`) for 3D games of the DirectX 1–8 years.
+pub fn run(p: &Paths, id: &str, target: &str, _desktop: Option<&str>, args: Option<&str>, stretch: bool, old3d: bool, lang: Option<&str>) -> Result<Proc, String> {
     let bottle = p.lib_root.join(bottle_rel(id));
     // the item's disc goes into the drive first: for a program on the disc, and for an installed game that checks its disc
     let file = PathBuf::from(disc_path(&bottle, target));
     if !file.exists() { return Err(format!("файл не найден: {}", file.display())); }
-    if let Some(("NE", _)) = exe_kind(&file) {
-        return Err("Это программа для Windows 3.1 (16-битная): современная Windows такие не запускает. Поддержка появится в следующем шаге.".into());
-    }
     let dir = file.parent().map(|d| d.to_path_buf()).unwrap_or(bottle.clone());
-    if lang.map(|l| l != "auto").unwrap_or(false) { crate::retro::wine_note("язык Windows в версии для Windows пока не меняется"); }
+    let words = crate::wine::split_args(args.unwrap_or(""));
+    // Windows 3.1 (16-bit): today's Windows has no place for them; otvdm (GPL-2.0, github.com/otya128/winevdm)
+    // runs them as they are, nothing is installed into Windows
+    if let Some(("NE", _)) = exe_kind(&file) {
+        let vdm = [p.tools.join("otvdm").join("otvdmw.exe"), p.tools.join("otvdm").join("otvdm.exe")].into_iter().find(|f| f.exists())
+            .ok_or("Это программа для Windows 3.1 (16-битная). Помощник otvdm не найден рядом с приложением (папка engines\\tools\\otvdm).")?;
+        crate::retro::wine_note("программа для Windows 3.1 (16-битная): запускаю через otvdm");
+        let mut c = Command::new(&vdm);
+        c.arg(&file).args(&words).current_dir(&dir);
+        quiet(&mut c);
+        return match c.spawn() {
+            Ok(child) => { start_tracking(child.id()); Ok(Proc::Child(child)) }
+            Err(e) => Err(format!("otvdm не запустился: {e}")),
+        };
+    }
     let ext = ext_of(&file);
     let installer = ext == "msi" || looks_installer(&file);
     let mut into = None;
@@ -563,9 +668,31 @@ pub fn run(p: &Paths, id: &str, target: &str, _desktop: Option<&str>, args: Opti
         }
     } else if ext == "exe" {
         stretch_setup(p, &bottle, &file, stretch);
+        old3d_setup(p, &bottle, &file, old3d);
         compat_layers(&file);
     }
-    let words = crate::wine::split_args(args.unwrap_or(""));
+    // another country's Windows for this program, when it differs from this computer's own
+    let le = p.tools.join("le").join("LEProc.exe");
+    let foreign = lang.and_then(le_profile).filter(|(_, acp)| *acp != unsafe { GetACP() });
+    if let Some((guid, _)) = foreign {
+        let bits = crate::wine::exe_bits(&file);
+        if installer || ext != "exe" {
+            crate::retro::wine_note("язык Windows: установщик и не-.exe запускаются как есть");
+        } else if bits != Some(32) {
+            crate::retro::wine_note("язык Windows: программа 64-битная — подменить язык для неё нельзя, запускаю как есть");
+        } else if !le.exists() {
+            crate::retro::wine_note("язык Windows: Locale Emulator не найден рядом с приложением (engines\\tools\\le) — запускаю как есть");
+        } else {
+            crate::retro::wine_note(&format!("язык Windows: {} — запускаю через Locale Emulator", lang.unwrap_or("")));
+            let mut c = Command::new(&le);
+            c.arg("-runas").arg(guid).arg(&file).args(&words).current_dir(&dir);
+            quiet(&mut c);
+            return match c.spawn() {
+                Ok(child) => { start_tracking(child.id()); Ok(Proc::Child(child)) }
+                Err(e) => Err(format!("Locale Emulator не запустился: {e}")),
+            };
+        }
+    }
     let mut c = match ext.as_str() {
         "msi" => { let mut c = Command::new("msiexec"); c.arg("/i").arg(&file); c }
         "bat" | "cmd" => { let mut c = Command::new("cmd"); c.arg("/c").arg(&file); c }

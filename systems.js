@@ -40,7 +40,7 @@ const SYSTEM_TABLE = [
   // the app's own systems (not in the browser)
   { id: 'psp',     name: 'PSP',     icon: 'psp', chip: 'PSP', files: '.iso, .cso, .pbp', native: 'ppsspp', engines: [['ppsspp', 'PPSSPP']], run: { mac: 'core' } },
   { id: 'ps2',     name: 'PS2',     label: 'PlayStation 2', icon: 'ps2', chip: 'PlayStation 2', files: 'образ диска .iso, .chd', bios: 'ps2', alias: ['PS2 или PSP', 'Большой образ диска'], match: /PS2|Большой образ/, engines: [['pcee2', 'PCEE2'], ['play', 'Play!']], run: { mac: 'core' } },
-  { id: 'windows', name: 'Windows', label: 'Программы и&nbsp;игры для&nbsp;Windows', icon: 'win', chip: 'Игры и программы для Windows', files: '.exe, установщики, архивы', note: 'через Wine, DirectX до&nbsp;11', match: /^Windows/, run: { mac: 'wine', win: 'host' } },
+  { id: 'windows', name: 'Windows', label: 'Программы и&nbsp;игры для&nbsp;Windows', icon: 'win', chip: 'Игры и программы для Windows', files: '.exe, установщики, архивы', note: 'через Wine, DirectX до&nbsp;11', noteWin: 'прямо в&nbsp;Windows; программы Windows 3.1, другой язык и&nbsp;старое 3D&nbsp;— через помощники', match: /^Windows/, run: { mac: 'wine', win: 'host' } },
   { id: 'mac',     name: 'Mac',     label: 'Программы для&nbsp;Mac', icon: 'mac', files: '.app в&nbsp;архиве zip', run: { mac: 'host' } },
 ];
 

@@ -358,7 +358,8 @@ pub(crate) fn autorun_target(disc: &Path) -> Option<String> {
 /// `args` — launch parameters typed by the person (as in a Windows shortcut), passed to the program after its path.
 /// `stretch` — old DirectDraw games are drawn through cnc-ddraw, stretched to the whole screen (see stretch_setup).
 /// `lang` — which country's Windows the program sees (ru, ja, zh, ko, west); None = as the Mac is set up.
-pub fn run(p: &Paths, id: &str, target: &str, desktop: Option<&str>, args: Option<&str>, stretch: bool, lang: Option<&str>) -> Result<std::process::Child, String> {
+/// `_old3d` (DxWrapper for old 3D games) is for the Windows version only: on the Mac, Wine draws old Direct3D itself.
+pub fn run(p: &Paths, id: &str, target: &str, desktop: Option<&str>, args: Option<&str>, stretch: bool, _old3d: bool, lang: Option<&str>) -> Result<std::process::Child, String> {
     let bottle = p.lib_root.join(bottle_rel(id));
     if !bottle.join("system.reg").exists() { return Err("Windows для этого файла ещё не подготовлен".into()); }
     isolate_home(&bottle);
@@ -403,9 +404,11 @@ pub fn uses_ddraw(file: &Path) -> bool {
     // many games draw through their own library next to the .exe (gfx.dll …), which is the one asking for DirectDraw
     let Some(dir) = file.parent() else { return false };
     let Ok(rd) = std::fs::read_dir(dir) else { return false };
-    rd.flatten().map(|e| e.path()).filter(|p| ext_of(p) == "dll"
-        && !p.file_name().map(|n| n.to_string_lossy().eq_ignore_ascii_case("ddraw.dll")).unwrap_or(false))
-        .take(60).any(|p| mentions_ddraw(&p))
+    // graphics libraries a helper may have put there (cnc-ddraw, DxWrapper) are not the game's own
+    rd.flatten().map(|e| e.path()).filter(|p| ext_of(p) == "dll" && !p.file_name().map(|n| {
+        let n = n.to_string_lossy().to_lowercase();
+        ["ddraw.dll", "d3d8.dll", "d3d9.dll", "dxwrapper.dll"].contains(&n.as_str())
+    }).unwrap_or(false)).take(60).any(|p| mentions_ddraw(&p))
 }
 
 fn mentions_ddraw(file: &Path) -> bool {
@@ -414,6 +417,51 @@ fn mentions_ddraw(file: &Path) -> bool {
     if let Ok(f) = std::fs::File::open(file) { let _ = f.take(64 << 20).read_to_end(&mut buf); }
     let pat = b"ddraw.dll";
     buf.windows(pat.len()).any(|w| w.eq_ignore_ascii_case(pat))
+}
+
+/// The program itself or one of the libraries next to it (not the graphics libraries a helper may have put there)
+fn program_or_near(file: &Path, test: impl Fn(&[u8]) -> bool) -> bool {
+    use std::io::Read;
+    let read = |f: &Path| { let mut b = Vec::new(); if let Ok(h) = std::fs::File::open(f) { let _ = h.take(64 << 20).read_to_end(&mut b); } b };
+    if test(&read(file)) { return true; }
+    let Some(dir) = file.parent() else { return false };
+    let Ok(rd) = std::fs::read_dir(dir) else { return false };
+    rd.flatten().map(|e| e.path()).filter(|p| ext_of(p) == "dll" && !p.file_name().map(|n| {
+        let n = n.to_string_lossy().to_lowercase();
+        ["ddraw.dll", "d3d8.dll", "d3d9.dll", "dxwrapper.dll"].contains(&n.as_str())
+    }).unwrap_or(false)).take(60).any(|p| test(&read(&p)))
+}
+
+/// A 3D game of the DirectX 1–7 years: DirectDraw is only the door to Direct3D, which the program asks for by
+/// its interface number (IID_IDirect3D … IID_IDirect3D7, kept inside the program as 16 bytes). A 2D game never has them.
+/// cnc-ddraw does not support such games (only DirectDraw's software drawing); on Windows they get DxWrapper instead.
+pub fn uses_d3d7(file: &Path) -> bool {
+    const IIDS: [[u8; 16]; 4] = [
+        [0x80, 0x00, 0xBA, 0x3B, 0x21, 0x24, 0xCF, 0x11, 0xA3, 0x1A, 0x00, 0xAA, 0x00, 0xB9, 0x33, 0x56],   // IDirect3D
+        [0xC1, 0x1E, 0xAE, 0x6A, 0x2A, 0x66, 0xD0, 0x11, 0x88, 0x9D, 0x00, 0xAA, 0x00, 0xBB, 0xB7, 0x6A],   // IDirect3D2
+        [0x40, 0x32, 0x22, 0xBB, 0x2B, 0xE7, 0xD0, 0x11, 0xA9, 0xB4, 0x00, 0xAA, 0x00, 0xC0, 0x99, 0x3E],   // IDirect3D3
+        [0x77, 0x9E, 0x04, 0xF5, 0x61, 0x48, 0xD2, 0x11, 0xA4, 0x07, 0x00, 0xA0, 0xC9, 0x06, 0x29, 0xA8],   // IDirect3D7
+    ];
+    program_or_near(file, |b| b.windows(16).any(|w| IIDS.iter().any(|g| w == g)))
+}
+
+/// A Direct3D 8 game (2000–2003): asks for d3d8.dll
+pub fn uses_d3d8(file: &Path) -> bool {
+    program_or_near(file, |b| b.windows(8).any(|w| w.eq_ignore_ascii_case(b"d3d8.dll")))
+}
+
+/// 16, 32 or 64: what kind of Windows program this is (None: not a Windows program)
+pub fn exe_bits(file: &Path) -> Option<u8> {
+    use std::io::Read;
+    let mut b = Vec::new();
+    if let Ok(f) = std::fs::File::open(file) { let _ = f.take(4096).read_to_end(&mut b); }
+    if b.len() < 0x40 || &b[..2] != b"MZ" { return None; }
+    let off = u32::from_le_bytes([b[0x3c], b[0x3d], b[0x3e], b[0x3f]]) as usize;
+    match b.get(off..off + 6)? {
+        [b'N', b'E', ..] => Some(16),
+        [b'P', b'E', 0, 0, lo, hi] => Some(if u16::from_le_bytes([*lo, *hi]) == 0x14c { 32 } else { 64 }),
+        _ => None,
+    }
 }
 
 /// Old games ask for 640×480 and similar modes; Macs with Apple chips no longer have them, so the picture stays
