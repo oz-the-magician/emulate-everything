@@ -398,7 +398,9 @@ async function inspectFile(file) {
     return win ? { kind: 'windows', archive: true } : null;
   }
   if (ext === '7z' || /\.(tar|tgz|gz|xz|txz|bz2|tbz2|zst)$/i.test(file.name)) {
-    if (file.size > 150 * 1024 * 1024) return { kind: 'heavy', sys: 'Большой образ диска', archive: true };
+    // the browser has to unpack a 7z/tar whole in the tab's memory just to look inside: up to 200 MB is fine
+    // (the app keeps its 150 MB and unpacks bigger ones itself)
+    if (file.size > (IS_APP ? 150 : 200) * 1024 * 1024) return { kind: 'heavy', sys: 'Большой архив', archive: true, big: true };
     let list = []; try { list = await listWithLibarchive(file); } catch (e) {}
     const v = verdictFromList(list);
     if (v || !mainExe(list)) return v;
