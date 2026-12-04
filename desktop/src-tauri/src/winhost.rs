@@ -8,13 +8,15 @@
 //   prog\<name>.exe the item's own program or installer (a hard link to the library file — no second copy on disk)
 //   ee-install-start  set when an installer starts: what appears in Program Files after it is "the installed program"
 //   app\<name>\     where Inno Setup and NSIS installers are told to install (inside the library, deleted with the item)
-//   disc\disc.iso    a disc image, plugged into Windows' own virtual drive while the item runs (drive.txt: its letter)
+//   disc\disc.iso    a disc image, plugged into Windows' own virtual drive (drive.txt: its letter). It stays in, like a real
+//                    disc in a drive, until another item is started, the item is deleted or the app closes
 //   installed.json   name and uninstaller of what the installer put in, from Windows' list of installed programs
 // Deleting the item moves the folder to the Recycle Bin.
 //
 // What runs: the started process and everything it starts (a launcher handing over to the game, an installer's
 // «Run now»). Windows has no list of "a program's children" after the parent ends, so the list is kept here:
-// every half second, any process whose parent is (or was) ours becomes ours too.
+// every half second, any process whose parent is (or was) ours becomes ours too. A helper that lives shorter than
+// that can hide its children from the list — so any program started from the item's disc counts as ours as well.
 
 use std::collections::HashSet;
 use std::ffi::c_void;
@@ -52,6 +54,7 @@ extern "system" {
     fn GetProcessId(h: Handle) -> u32;
     fn GetLastError() -> u32;
     fn GetACP() -> u32;
+    fn QueryFullProcessImageNameW(h: Handle, flags: u32, name: *mut u16, size: *mut u32) -> i32;
 }
 #[cfg_attr(windows, link(name = "user32"))]
 extern "system" {
@@ -77,8 +80,30 @@ fn quiet(c: &mut Command) -> &mut Command {
 
 // ---------- what runs ----------
 
-struct Track { ours: HashSet<u32> }
+struct Track { ours: HashSet<u32>, drive: Option<char>, checked: HashSet<u32> }
 static TRACK: Mutex<Option<Track>> = Mutex::new(None);
+
+/// The disc in the virtual drive now: its image and drive letter (one disc at a time)
+static DISC: Mutex<Option<(PathBuf, char)>> = Mutex::new(None);
+
+/// Where a running process's program lies, e.g. "E:\SETUP.EXE" (None when Windows won't say)
+fn image_path(pid: u32) -> Option<String> {
+    unsafe {
+        let h = OpenProcess(0x1000 /* PROCESS_QUERY_LIMITED_INFORMATION */, 0, pid);
+        if h.is_null() { return None; }
+        let mut buf = [0u16; 1024];
+        let mut n = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut n);
+        CloseHandle(h);
+        if ok == 0 { return None; }
+        Some(String::from_utf16_lossy(&buf[..n as usize]))
+    }
+}
+
+fn on_drive(path: &str, d: char) -> bool {
+    let mut c = path.chars();
+    matches!((c.next(), c.next()), (Some(x), Some(':')) if x.eq_ignore_ascii_case(&d))
+}
 
 /// All processes now: (pid, parent)
 fn snapshot() -> Vec<(u32, u32)> {
@@ -101,6 +126,15 @@ fn refresh() -> HashSet<u32> {
     let Some(t) = g.as_mut() else { return HashSet::new() };
     let all = snapshot();
     let alive: HashSet<u32> = all.iter().map(|x| x.0).collect();
+    // a program started from the item's disc is ours, whoever started it (a helper that came and went between two
+    // looks, or Windows itself): every new process is looked at once
+    if let Some(d) = t.drive {
+        t.checked.retain(|x| alive.contains(x));
+        for (pid, _) in &all {
+            if *pid == 0 || t.ours.contains(pid) || !t.checked.insert(*pid) { continue; }
+            if image_path(*pid).map_or(false, |path| on_drive(&path, d)) { t.ours.insert(*pid); }
+        }
+    }
     loop {
         let before = t.ours.len();
         for (pid, parent) in &all { if t.ours.contains(parent) && *pid != 0 { t.ours.insert(*pid); } }
@@ -109,7 +143,10 @@ fn refresh() -> HashSet<u32> {
     t.ours.iter().copied().filter(|p| alive.contains(p)).collect()
 }
 
-fn start_tracking(root: u32) { *TRACK.lock().unwrap() = Some(Track { ours: [root].into_iter().collect() }); }
+fn start_tracking(root: u32) {
+    let drive = DISC.lock().unwrap().as_ref().map(|d| d.1);
+    *TRACK.lock().unwrap() = Some(Track { ours: [root].into_iter().collect(), drive, checked: HashSet::new() });
+}
 
 extern "system" fn collect_window(w: Handle, l: isize) -> i32 {
     unsafe {
@@ -137,10 +174,12 @@ pub fn window_shown(_p: &Paths) -> bool {
 /// Our processes running right now
 pub fn wine_pids(_p: &Paths) -> Vec<i32> { refresh().into_iter().map(|x| x as i32).collect() }
 
-/// After the program closed: wait until everything it started has ended too
-pub fn wait_all(p: &Paths, id: &str) {
-    while !refresh().is_empty() { std::thread::sleep(std::time::Duration::from_millis(500)); }
-    release(p, id);   // the disc goes back out of the drive once everything has closed
+/// After the program closed: wait until everything it started has ended too.
+/// The disc stays in the drive: an installer may still be at work in a way we can't see (Windows Installer,
+/// a second setup started by the first one) and would lose its files. It comes out when another item starts,
+/// when the item is deleted, or when the app closes.
+pub fn wait_all(_p: &Paths, _id: &str) {
+    while !refresh().is_empty() { std::thread::sleep(std::time::Duration::from_millis(250)); }
 }
 
 /// "Close by force": ends every process of ours
@@ -195,17 +234,34 @@ fn disc_file(bottle: &Path) -> PathBuf { bottle.join("disc").join("disc.iso") }
 
 /// Plugs the item's disc in (or finds it already plugged in) and returns its drive letter
 fn mount(iso: &Path) -> Result<char, String> {
+    // one disc at a time, as in a real drive: another item's disc comes out first
+    let cur = DISC.lock().unwrap().clone();
+    if let Some((other, _)) = cur { if other != iso { dismount(&other); } }
     let s = format!("$i={}; $d=Get-DiskImage -ImagePath $i; if(-not $d.Attached){{$d=Mount-DiskImage -ImagePath $i -Access ReadOnly -PassThru}}; \
         $l=$null; for($k=0; $k -lt 40 -and -not $l; $k++){{ $l=($d | Get-Volume -ErrorAction SilentlyContinue).DriveLetter; if(-not $l){{ Start-Sleep -Milliseconds 250; $d=Get-DiskImage -ImagePath $i }} }}; $l", ps_quote(iso));
     let out = ps(&s)?;
-    out.chars().rev().find(|c| c.is_ascii_alphabetic()).map(|c| c.to_ascii_uppercase())
-        .ok_or_else(|| "Windows подключила образ, но не дала ему букву диска".to_string())
+    let l = out.chars().rev().find(|c| c.is_ascii_alphabetic()).map(|c| c.to_ascii_uppercase())
+        .ok_or_else(|| "Windows подключила образ, но не дала ему букву диска".to_string())?;
+    *DISC.lock().unwrap() = Some((iso.to_path_buf(), l));
+    Ok(l)
 }
 
-/// Takes the item's disc out of the virtual drive (after the program closed, before deleting)
+fn dismount(iso: &Path) {
+    let _ = ps(&format!("Dismount-DiskImage -ImagePath {} | Out-Null", ps_quote(iso)));
+    let mut g = DISC.lock().unwrap();
+    if g.as_ref().map_or(false, |d| d.0 == iso) { *g = None; }
+}
+
+/// Takes the item's disc out of the virtual drive (before deleting the item)
 fn unmount(bottle: &Path) {
     let iso = disc_file(bottle);
-    if iso.exists() { let _ = ps(&format!("Dismount-DiskImage -ImagePath {} | Out-Null", ps_quote(&iso))); }
+    if iso.exists() { dismount(&iso); }
+}
+
+/// Takes out whatever disc is in the drive (another item starts, or the app closes)
+pub fn eject_disc() {
+    let cur = DISC.lock().unwrap().clone();
+    if let Some((iso, _)) = cur { crate::retro::wine_note("вынимаю диск из виртуального привода"); dismount(&iso); }
 }
 
 /// A path on the item's disc as it is now: the disc plugged in, its letter put in place of the remembered one
@@ -633,6 +689,8 @@ fn prog_name(installer: &Path) -> String {
 /// Windows (`lang`), cnc-ddraw (`stretch`) for 2D and DxWrapper (`old3d`) for 3D games of the DirectX 1–8 years.
 pub fn run(p: &Paths, id: &str, target: &str, _desktop: Option<&str>, args: Option<&str>, stretch: bool, old3d: bool, lang: Option<&str>) -> Result<Proc, String> {
     let bottle = p.lib_root.join(bottle_rel(id));
+    // another item's disc comes out of the drive (an item with its own disc swaps it in mount())
+    if !disc_file(&bottle).exists() { eject_disc(); }
     // the item's disc goes into the drive first: for a program on the disc, and for an installed game that checks its disc
     let file = PathBuf::from(disc_path(&bottle, target));
     if !file.exists() { return Err(format!("файл не найден: {}", file.display())); }

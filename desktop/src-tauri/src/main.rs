@@ -998,6 +998,8 @@ fn main() {
         .expect("error while running Emulate Everything");
     #[allow(unused_variables)]
     app.run(|handle, event| {
+        // a disc image left in Windows' virtual drive comes out when the app closes (Windows app; nothing on the Mac)
+        if matches!(event, tauri::RunEvent::Exit) { winplat::eject_disc(); }
         // closing the app while an engine is stuck inside a game: leave at once, without the usual
         // tidy-up that would touch the still-running engine (that crashed: "quit unexpectedly")
         if matches!(event, tauri::RunEvent::Exit | tauri::RunEvent::ExitRequested { .. })

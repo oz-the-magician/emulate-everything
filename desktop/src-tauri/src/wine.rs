@@ -794,3 +794,4 @@ pub fn program_dirs(bottle: &Path) -> String {
 pub fn installed_info(_bottle: &Path) -> serde_json::Value { serde_json::Value::Null }
 pub fn uninstall(_p: &Paths, _id: &str) -> Result<(), String> { Err("на Mac программа удаляется вместе со своей Windows".into()) }
 pub fn release(_p: &Paths, _id: &str) {}
+pub fn eject_disc() {}
