@@ -30,18 +30,22 @@
 </head>
 <body>
 <header class="bar">
-  <div class="logo" id="logo"></div>
+  <a class="logo" id="logo" href="#" aria-label="Emulate Everything: на главную"></a>
   <span class="ver" id="ver"></span>
   <nav><a data-v="home">Главная</a><a data-v="library">Библиотека</a><a data-v="settings">Настройки</a><a data-v="about">Что работает</a></nav>
   <span class="muted dl" style="font-size:13px" id="used"></span>
   <button class="thm" id="thm" type="button"></button>
+  <button class="burger" id="burger" type="button" aria-label="Меню" aria-expanded="false" aria-controls="mnav"></button>
 </header>
+<div class="mcatch" id="mcatch" hidden></div>
+<div class="pop mnav" id="mnav" hidden></div>
 <main id="view"></main>
 <input id="pick" type="file" multiple hidden><input id="pickCover" type="file" accept="image/*" hidden><input id="pickLib" type="file" accept=".zip,application/zip" hidden>
 <dialog id="dlg"></dialog>
 <script>
 const $ = id => document.getElementById(id);
 $('logo').innerHTML = ic('monitor-check', 26) + '<span>Emulate Everything</span>';
+$('logo').onclick = e => { e.preventDefault(); if (view() !== 'home') location.hash = ''; };   // the logo leads home (site, phone, apps)
 $('ver').textContent = 'бета ' + APP_VERSION;
 let games = [], filter = 'Все', query = '', sort = 'recent';
 
@@ -112,13 +116,16 @@ function renderLibrary() {
   let list = games.filter(g => (filter === 'Все' || (g.sys || 'Не определено') === filter) && g.title.toLowerCase().includes(query.toLowerCase()));
   list.sort(sort === 'name' ? (a, b) => a.title.localeCompare(b.title, 'ru') : sort === 'size' ? (a, b) => b.size - a.size : (a, b) => b.played - a.played);
   const total = games.reduce((a, g) => a + itemSize(g), 0);
+  const sysRows = [['Все', games.length], ...Object.entries(counts).sort()];
   $('view').innerHTML = `<div class="lib">
     <aside class="side"><p class="label" style="padding:0 12px">Системы</p>
-      ${[['Все', games.length], ...Object.entries(counts).sort()].map(([s, n]) => `<a data-f="${s}" class="${s === filter ? 'on' : ''}"><i class="sic">${s === 'Все' ? ic('library', 18, 1) : sysIc(s)}</i><em>${s}</em><span>${n}</span></a>`).join('')}</aside>
+      ${sysRows.map(([s, n]) => `<a data-f="${s}" class="${s === filter ? 'on' : ''}"><i class="sic">${s === 'Все' ? ic('library', 18, 1) : sysIc(s)}</i><em>${s}</em><span>${n}</span></a>`).join('')}</aside>
     <section class="main">
       <div class="drop libdrop">${ic('file-up', 32, 1.5)}<b>Перетащите файл сюда</b>
         <button class="btn pri" data-pick>${ic('upload', 18)}Добавить файл</button></div>
       <div class="tools"><label class="search">${ic('search', 18)}<input id="q" placeholder="Поиск по названию" value="${query}"></label>
+        <div class="sysw"><button class="btn sysbtn" id="sysBtn" type="button" aria-expanded="false" aria-controls="sysPop"><i class="sic">${filter === 'Все' ? ic('library', 18, 1) : sysIc(filter)}</i><em>${filter === 'Все' ? 'Все системы' : filter}</em>${ic('chevron-down', 18)}</button>
+          <div class="pop syspop" id="sysPop" hidden>${sysRows.map(([s, n]) => `<button type="button" class="it${s === filter ? ' on' : ''}" data-f="${s}"><i class="sic">${s === 'Все' ? ic('library', 18, 1) : sysIc(s)}</i><em>${s}</em><span>${n}</span></button>`).join('')}</div></div>
         <select id="sort"><option value="recent">Недавние</option><option value="name">По названию</option><option value="size">По размеру</option></select></div>
       <div class="grid">${list.map(cardHTML).join('') || '<span class="muted">Ничего не&nbsp;найдено</span>'}</div>
       <div class="foot"><b style="font-size:14px">${games.length} ${plural(games.length, 'файл', 'файла', 'файлов')} · занято ${fmtSize(total)}</b>
@@ -126,6 +133,7 @@ function renderLibrary() {
         <button class="btn dsec" id="clearAll">${ic('trash-2', 18)}Очистить библиотеку</button></div>
     </section></div>`;
   $('sort').value = sort;
+  $('sysBtn').onclick = () => popToggle($('sysPop'), $('sysBtn'));
   $('sort').onchange = e => { sort = e.target.value; renderLibrary(); };
   $('q').oninput = e => { query = e.target.value; const p = e.target.selectionStart; renderLibrary(); $('q').focus(); $('q').setSelectionRange(p, p); };
   $('clearAll').onclick = () => confirmDlg('Очистить библиотеку?', `Все ${games.length} ${plural(games.length, 'файл', 'файла', 'файлов')} ${LIB.isApp ? 'переместятся в&nbsp;Корзину' : 'будут удалены из&nbsp;браузера'}, освободится ${fmtSize(total)}.`, 'Очистить всё', async () => { await LIB.clear(); refresh(); });
@@ -268,6 +276,41 @@ matchMedia('(prefers-color-scheme: light)').addEventListener('change', applyThem
 $('thm').onclick = () => setTheme(themeNow() === 'light' ? 'dark' : 'light');
 document.addEventListener('click', e => { const b = e.target.closest('[data-theme-pick]'); if (b) setTheme(b.dataset.themePick); });
 applyTheme();
+
+// ---------- pop-up panels (phone menu, list of systems): one open at a time; a tap outside or Esc closes ----------
+let popOpen = null;
+function popShow(p, b) {
+  if (popOpen) popHide(true);
+  p.hidden = false; b.setAttribute('aria-expanded', 'true'); popOpen = { p, b };
+  const menu = p === $('mnav'); if (menu) $('mcatch').hidden = false;
+  requestAnimationFrame(() => { p.classList.add('on'); if (menu) $('mcatch').classList.add('on'); });
+  const first = p.querySelector('.it.on') || p.querySelector('.it'); if (first) first.focus({ preventScroll: true });
+}
+function popHide(keepFocus) {
+  if (!popOpen) return; const { p, b } = popOpen; popOpen = null;
+  const menu = p === $('mnav'), c = $('mcatch');
+  p.classList.remove('on'); b.setAttribute('aria-expanded', 'false'); if (menu) c.classList.remove('on');
+  setTimeout(() => { if (!p.classList.contains('on')) { p.hidden = true; if (menu) c.hidden = true; } }, 130);
+  if (!keepFocus && b.isConnected) b.focus({ preventScroll: true });
+}
+function popToggle(p, b) { popOpen && popOpen.p === p ? popHide() : popShow(p, b); }
+const MENU = [['home', 'Главная'], ['library', 'Библиотека'], ['settings', 'Настройки'], ['about', 'Что работает']];
+function menuShow() {
+  const v = view() === 'game' ? 'library' : view(), used = $('used').textContent;
+  $('mnav').innerHTML = `${MENU.map(([k, n]) => `<button type="button" class="it${k === v ? ' on' : ''}" data-go="${k}">${n}</button>`).join('')}
+    <div class="mfoot"><div class="seg theme-seg">${[['auto', 'Авто', 'sun-moon'], ['dark', 'Тёмная', 'moon'], ['light', 'Светлая', 'sun']].map(([t, n, i]) => `<button type="button" data-theme-pick="${t}" class="${themeChoice() === t ? 'on' : ''}">${ic(i, 16)}${n}</button>`).join('')}</div>
+    ${used ? `<span class="muted">${used}</span>` : ''}</div>`;
+  popShow($('mnav'), $('burger'));
+}
+$('burger').innerHTML = ic('menu', 20);
+$('burger').onclick = () => popOpen && popOpen.p === $('mnav') ? popHide() : menuShow();
+$('mcatch').onclick = () => popHide();
+$('mnav').addEventListener('click', e => { const b = e.target.closest('[data-go]'); if (!b) return;
+  popHide(true); location.hash = b.dataset.go === 'home' ? '' : '#' + b.dataset.go; });
+document.addEventListener('click', e => { if (popOpen && popOpen.p !== $('mnav') && !popOpen.p.contains(e.target) && !popOpen.b.contains(e.target)) popHide(true); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && popOpen) { e.preventDefault(); popHide(); } });
+addEventListener('hashchange', () => popHide(true));
+matchMedia('(max-width:760px)').addEventListener('change', () => popHide(true));
 async function renderSettings() {
   let est = {}; try { est = await navigator.storage.estimate(); } catch (e) {}
   const total = games.reduce((a, g) => a + itemSize(g), 0);

@@ -68,10 +68,11 @@ dialog{border:0;border-radius:14px;padding:28px;width:min(520px,calc(100vw - 32p
 dialog h2{font-size:24px;margin:0 0 8px}
 dialog .row{display:flex;gap:12px;margin-top:20px}
 @media (max-width:760px){
-  .bar{padding:0 16px;gap:16px} .bar .logo span,.bar .dl{display:none}
+  .bar{padding:0 16px;gap:16px} .bar .dl{display:none}
   h1{font-size:30px} .steps{flex-direction:column;gap:16px} .note{flex-direction:column;align-items:flex-start}
   .side{display:none} .main{padding:16px 16px 0} .foot{margin:0 -16px;padding:0 16px;flex-wrap:wrap;height:auto;padding-block:10px}
   .grid{grid-template-columns:repeat(2,1fr);gap:16px} .tools{flex-wrap:wrap} .tools .search{flex-basis:100%}
+  .search input,select{font-size:16px} /* iPhone zooms the whole page into a field with text under 16px */
 }
 
 .detail{max-width:1120px;margin:0 auto;padding:24px 28px 40px;display:flex;flex-direction:column;gap:20px}
@@ -123,7 +124,7 @@ body{padding-top:env(safe-area-inset-top)}
 }
 /* экран запуска: всё в один экран — название не длиннее двух строк, клавиши в две колонки */
 .launch .dinfo{gap:12px}
-.launch .dinfo h1{font-size:30px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.launch .dinfo h1{font-size:30px;text-wrap:balance}
 .launch .ctrl{gap:10px;padding:14px 16px}
 .ctrl2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start}
 .ctrl2 .face{margin:0 0 8px}
