@@ -279,9 +279,24 @@ async function handle(file) {
   dlog('Архив zip: ' + entries.length + ' файлов: ' + entries.slice(0,30).map(f=>f.name).join(', ') + (entries.length>30?' …':''));
   const isExe = f => /\.(exe|com|bat)$/i.test(f.name);
   const nested = entries.filter(f => /\.(zip|rar|7z)$/i.test(f.name));
-  const maybeRom = entries.filter(f => !isExe(f) && (EXT[ext(f.name)] || /\.(bin|iso|rom|img)$/i.test(f.name)) && (!f._data || (f._data.uncompressedSize||0) < 64*1024*1024));
+  // a disc image (.bin/.iso/.img) can be hundreds of MB: of those only the start is read — the system mark is in the first 40 KB
+  const BIG = 64*1024*1024;
+  const maybeRom = entries.filter(f => !isExe(f) && (EXT[ext(f.name)] || /\.(bin|iso|rom|img)$/i.test(f.name)) && (zSize(f) < BIG || /\.(bin|iso|img)$/i.test(f.name)));
   const found = [];
-  for (const f of maybeRom.slice(0,20)) { const inner = await f.async('uint8array'); const r = sniff(inner, f.name); if (r && r.sys!=='dos') found.push({f, inner, r}); }
+  for (const f of maybeRom.slice(0,20)) { const big = zSize(f) >= BIG; const inner = big ? await zipEntryHead(f) : await f.async('uint8array');
+    const r = sniff(inner, f.name); if (r && r.sys!=='dos') found.push({f, inner, r, big}); }
+  // a .cue is only a disc's table of contents: it goes to the emulator together with the files it names, and the system
+  // is read from the first of them. A .bin named by a .cue is part of that disc, not a game of its own.
+  const covered = new Set();
+  for (const x of found) {
+    if (ext(x.f.name) !== 'cue') continue;
+    const refs = cueRefs(x.inner, x.f.name, entries); if (!refs.length) continue;
+    x.cue = refs; refs.forEach(r => covered.add(r.f));
+    const r = sniff(await zipEntryHead(refs[0].f), refs[0].f.name);
+    if (r && !/по расширению/.test(r.how) && SYSTEMS[r.sys]) x.r = { sys: r.sys, how: r.how, title: x.r.title };
+    x.r.how += ' · диск: оглавление .cue и ' + refs.length + ' ' + (refs.length === 1 ? 'файл' : refs.length < 5 ? 'файла' : 'файлов');
+  }
+  if (covered.size) found.splice(0, found.length, ...found.filter(x => !covered.has(x.f)));
   dlog('В архиве узнано игр для консолей: ' + found.length + (found.length?' · '+found.map(x=>x.f.name+' → '+SYSTEMS[x.r.sys].name).join('; '):''));
   // метки ромов: [b] — испорченная копия (убираем), [!] — проверенная (берём без вопроса)
   if (found.length > 1) {
@@ -291,7 +306,7 @@ async function handle(file) {
     const base = n => n.split('/').pop().replace(/\s*[\(\[].*$/,'').replace(/\.[^.]+$/,'').trim().toLowerCase();
     if (good.length === 1 && found.every(x=>base(x.f.name)===base(good[0].f.name))) { dlog('Беру проверенную копию [!]: ' + good[0].f.name, 'ok'); found.splice(0, found.length, good[0]); }
   }
-  if (found.length === 1) { const x=found[0]; x.r.how += ' · файл внутри архива: ' + x.f.name; return finalize(new Blob([x.inner]), x.f.name, x.inner, x.r); }
+  if (found.length === 1) { const x=found[0]; x.r.how += ' · файл внутри архива: ' + x.f.name; return finalize((await gameOf(x)).blob, x.f.name, x.inner, x.r); }
   if (found.length > 1) return showChoices(file.name, found);
   // DOS-установщик: DEICE.EXE + куски архива NAME.1, NAME.2 … → склеиваем, распаковываем (LHA) и продолжаем как с готовой игрой
   const parts = entries.filter(f=>/\.\d+$/.test(f.name)).sort((a,b)=>(+a.name.split('.').pop())-(+b.name.split('.').pop()));
@@ -319,6 +334,42 @@ async function handle(file) {
   if (nested.length) return showNote(file.name, 'Внутри этого архива лежит ещё один архив (' + nested[0].name + '). Распакуйте его и перетащите сюда то, что внутри.');
   return finalize(file, file.name, bytes, null);
 }
+// ---------- файлы внутри zip ----------
+const zSize = f => (f._data && f._data.uncompressedSize) || 0;
+// the first n bytes of a file inside a zip, without unpacking the rest of it
+function zipEntryHead(f, n = 64*1024) {
+  return new Promise(ok => {
+    const parts = []; let got = 0, done = false;
+    const finish = () => { if (done) return; done = true; const out = new Uint8Array(Math.min(got, n)); let o = 0;
+      for (const p of parts) { const k = Math.min(p.length, out.length - o); out.set(p.subarray(0, k), o); o += k; if (o >= out.length) break; } ok(out); };
+    let h; try { h = f.internalStream('uint8array'); } catch (e) { return ok(new Uint8Array(0)); }
+    h.on('data', d => { if (done) return; parts.push(d); got += d.length; if (got >= n) { try { h.pause(); } catch (e) {} finish(); } })
+     .on('error', finish).on('end', finish).resume();
+  });
+}
+// the files a .cue names (FILE "…" lines), found in the same archive: [{ f, as }] — as = the name the .cue uses
+function cueRefs(bytes, cueName, entries) {
+  const text = new TextDecoder().decode(bytes), dir = cueName.replace(/[^\/]*$/, ''), out = [];
+  const low = n => n.replace(/\\/g, '/').toLowerCase();
+  for (const m of text.matchAll(/^\s*FILE\s+(?:"([^"]+)"|(\S+))/gmi)) {
+    const as = (m[1] || m[2]).replace(/\\/g, '/'), want = low(dir + as), base = low(as.split('/').pop());
+    const f = entries.find(e => low(e.name) === want) || entries.find(e => low(e.name).split('/').pop() === base);
+    if (f && !out.some(r => r.f === f)) out.push({ f, as });
+  }
+  return out;
+}
+// what goes to the emulator: a disc = its .cue plus the files it names, packed together (the emulator opens such a zip
+// and starts from the .cue); a big image is taken whole only now; anything else as it was read
+async function gameOf(x) {
+  if (x.cue) {
+    const z = new JSZip(); z.file(x.f.name.split('/').pop(), x.inner);
+    for (const r of x.cue) z.file(r.as, await r.f.async('blob'));
+    dlog('Диск: ' + x.f.name.split('/').pop() + ' + ' + x.cue.map(r => r.as + ' (' + Math.round(zSize(r.f) / 1048576) + ' МБ)').join(', '));
+    return { blob: await z.generateAsync({ type: 'blob', compression: 'STORE' }), zip: true };
+  }
+  if (x.big) return { blob: await x.f.async('blob') };
+  return { blob: new Blob([x.inner]) };
+}
 function showNote(name, text) {
   picked = null; $('sysline').textContent = ''; $('title').textContent = name; $('facts').innerHTML = '';
   $('play').style.display='none'; $('otherLink').style.display='none'; $('manual').style.display='none';
@@ -331,14 +382,15 @@ function showChoices(name, found) {
   const box = document.createElement('div'); box.style.cssText='display:flex;flex-direction:column;gap:8px;margin-bottom:12px';
   found.forEach(x => { const b=document.createElement('button'); b.className='sec'; b.type='button';
     b.textContent = (x.r.title || x.f.name.split('/').pop()) + ' — ' + SYSTEMS[x.r.sys].name;
-    b.onclick = () => { document.querySelectorAll('.note').forEach(n=>n.remove()); box.remove(); x.r.how += ' · из архива: ' + x.f.name; finalize(new Blob([x.inner]), x.f.name, x.inner, x.r); };
+    b.onclick = async () => { document.querySelectorAll('.note').forEach(n=>n.remove()); box.remove(); x.r.how += ' · из архива: ' + x.f.name; finalize((await gameOf(x)).blob, x.f.name, x.inner, x.r); };
     box.appendChild(b); });
   document.querySelector('.note').after(box);
 }
 async function showChoicesLib(name, found) {
   // все игры из архива становятся отдельными играми библиотеки, сам архив убираем
   const items = [];
-  for (const x of found) { const base = x.f.name.split('/').pop(); const it = await LIB.add(new File([x.inner], base)); await LIB.patch(it.id, { sys: libSys(x.r.sys), title: x.r.title || it.title }); items.push({ it, x }); }
+  for (const x of found) { const base = x.f.name.split('/').pop(); const g = await gameOf(x);
+    const it = await LIB.add(new File([g.blob], g.zip ? base.replace(/\.[^.]+$/, '') + '.zip' : base)); await LIB.patch(it.id, { sys: libSys(x.r.sys), title: x.r.title || it.title }); items.push({ it, x }); }
   await LIB.remove(LIB_ID);
   showNote(name, '');
   document.querySelectorAll('.note').forEach(n => n.remove());
