@@ -90,6 +90,7 @@ Emulate Everything is free software under the **GNU General Public License v3.0*
 | [DXMT](https://github.com/3Shain/dxmt) | DirectX 10/11 → Metal (app) | LGPL-2.1 |
 | [cnc-ddraw](https://github.com/FunkyFr3sh/cnc-ddraw) | stretching old DirectDraw games (app) | MIT |
 | [innoextract](https://github.com/dscharrer/innoextract) | unpacking Inno Setup installers (app) | zlib |
+| [7-Zip](https://github.com/ip7z/7zip) | unpacking RAR / 7z / zip archives, including solid RAR (Mac and Windows apps) | LGPL-2.1+ with the unRAR restriction (unpacking only) |
 | [otvdm / winevdm](https://github.com/otya128/winevdm) | Windows 3.1 (16-bit) programs (Windows app) | GPL-2.0 |
 | [Locale Emulator](https://github.com/xupefei/Locale-Emulator) | another country's Windows for one program (Windows app) | LGPL-3.0 |
 | [DxWrapper](https://github.com/elishacloud/dxwrapper) | old Direct3D 1–8 games → Direct3D 9 (Windows app) | zlib (some parts under other open licenses, see its License.txt) |

@@ -131,6 +131,21 @@ jobs:
             if (-not (Test-Path "$tools/$f")) { throw "helper missing: $f" }
           }
 
+      # 7-Zip 25.01 (Igor Pavlov, LGPL + unRAR restriction), from the author's GitHub page, checked against a fixed
+      # checksum: unpacks every kind of RAR (solid, with filters) that Windows' own tar can't. Only 7z.exe + 7z.dll.
+      - name: Add 7-Zip for archives
+        shell: pwsh
+        run: |
+          $tools = "portable/Emulate Everything/engines/tools"
+          New-Item -ItemType Directory -Force "$tools/7zip", "$tools/licenses", "dl" | Out-Null
+          Invoke-WebRequest -Uri "https://github.com/ip7z/7zip/releases/download/25.01/7z2501-x64.exe" -OutFile dl/7z-setup.exe
+          $sum = (Get-FileHash dl/7z-setup.exe -Algorithm SHA256).Hash.ToLower()
+          if ($sum -ne "78afa2a1c773caf3cf7edf62f857d2a8a5da55fb0fff5da416074c0d28b2b55f") { throw "7-Zip checksum mismatch: $sum" }
+          7z x dl/7z-setup.exe -odl/7zip 7z.exe 7z.dll License.txt -y | Out-Null
+          Copy-Item dl/7zip/7z.exe, dl/7zip/7z.dll "$tools/7zip/"
+          Copy-Item dl/7zip/License.txt "$tools/licenses/7-zip-LGPL-unRAR.txt"
+          if (-not (Test-Path "$tools/7zip/7z.exe") -or -not (Test-Path "$tools/7zip/7z.dll")) { throw "7-Zip missing" }
+
       - uses: actions/upload-artifact@v4
         with:
           name: Emulate-Everything-Windows-portable-${{ github.run_number }}

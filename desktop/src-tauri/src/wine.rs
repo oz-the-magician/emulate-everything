@@ -292,8 +292,7 @@ pub fn prepare(p: &Paths, id: &str, source: &Path) -> Result<serde_json::Value, 
         let dest = games.join(safe_ascii(&stem));
         if !dest.exists() {
             std::fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
-            let out = Command::new("tar").arg("-xf").arg(source).arg("-C").arg(&dest).output().map_err(|e| e.to_string())?;
-            if !out.status.success() { let _ = std::fs::remove_dir_all(&dest); return Err(format!("архив не распаковался: {}", String::from_utf8_lossy(&out.stderr).trim())); }
+            if let Err(e) = crate::unpack_archive(source, &dest) { let _ = std::fs::remove_dir_all(&dest); return Err(format!("архив не распаковался: {e}")); }
         }
         let c = bottle.join("drive_c");
         find_exes(&dest, 'C', &c, &[], &mut cands, 0);

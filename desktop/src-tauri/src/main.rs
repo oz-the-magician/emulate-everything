@@ -279,8 +279,8 @@ fn show_overlay(app: &tauri::AppHandle, legend: &str) {
     }
 }
 
-// Unpacks an archive from the library (zip / 7z / rar) with the system's built-in `tar`
-// (bsdtar on macOS and Windows reads all three), keeps the biggest disc image, trashes the archive.
+// Unpacks an archive from the library (zip / 7z / rar) with unpack_archive (bundled 7-Zip, else the system's
+// `tar`), keeps the biggest disc image, trashes the archive.
 #[tauri::command]
 fn extract_game(rel: String, only_ps2: Option<bool>, disc: Option<bool>) -> Result<serde_json::Value, String> {
     let only_ps2 = only_ps2.unwrap_or(false);
@@ -403,9 +403,47 @@ fn split_installers(rel: String) -> Result<serde_json::Value, String> {
     Ok(serde_json::json!({ "items": out }))
 }
 
-// Unpacks an archive (zip / 7z / rar / tar …) into a folder. Mac and Linux: the system's own `tar`.
-// Windows: its `tar` too, except 7z, which it can't open — that one is unpacked by our own code.
+// 7-Zip bundled with the app (7z.exe + 7z.dll on Windows, 7zz on Mac), or while developing the copy in desktop/.
+// It opens every kind of RAR (solid ones and ones with filters) that the system's own `tar` can't.
+fn seven_zip() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?.to_path_buf();
+    #[cfg(windows)]
+    let cands = [dir.join("engines").join("tools").join("7zip").join("7z.exe"),
+                 PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../engines-wine/tools/7zip/7z.exe"))];
+    #[cfg(not(windows))]
+    let cands = [dir.join("../Resources/engines/7zip/7zz"),
+                 PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../engines-native/7zip/7zz"))];
+    cands.into_iter().find(|p| p.is_file())
+}
+
+// Unpacks an archive (zip / 7z / rar / tar …) into a folder. First with the bundled 7-Zip; if it is missing
+// or fails, the old way: the system's own `tar` (on Windows 7z archives by our own code, its `tar` can't open them).
 fn unpack_archive(arc: &std::path::Path, dest: &std::path::Path) -> Result<(), String> {
+    let mut sz_err: Option<String> = None;
+    if let Some(sz) = seven_zip() {
+        let mut cmd = std::process::Command::new(&sz);
+        // -p_ : a protected archive fails at once instead of waiting for a password nobody can type
+        cmd.arg("x").arg("-y").arg("-bso0").arg("-bsp0").arg("-p_").arg(format!("-o{}", dest.display()))
+           .arg("--").arg(arc).stdin(std::process::Stdio::null());
+        #[cfg(windows)]
+        { use std::os::windows::process::CommandExt; cmd.creation_flags(0x0800_0000); }
+        match cmd.output() {
+            Ok(o) if o.status.success() => return Ok(()),
+            Ok(o) => {
+                let t = String::from_utf8_lossy(&o.stderr).trim().to_string();
+                sz_err = Some(if t.is_empty() { format!("7-Zip: код {}", o.status.code().unwrap_or(-1)) } else { t });
+            }
+            Err(e) => sz_err = Some(e.to_string()),
+        }
+    }
+    match unpack_archive_old(arc, dest) {
+        Ok(()) => Ok(()),
+        Err(e) => Err(sz_err.unwrap_or(e)),
+    }
+}
+
+fn unpack_archive_old(arc: &std::path::Path, dest: &std::path::Path) -> Result<(), String> {
     #[cfg(windows)]
     {
         use std::io::Read;
@@ -803,13 +841,15 @@ async fn mac_open(id: String, rel: String) -> Result<serde_json::Value, String> 
                 let _ = std::fs::remove_dir_all(&dest);
                 std::fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
                 retro::page_note("распаковываю программу для Mac…");
-                // ditto keeps what a Mac program needs (permissions, links, signatures); other archives — tar
+                // ditto keeps what a Mac program needs (permissions, links, signatures); other archives — unpack_archive
                 let zip = src.extension().map(|x| x.eq_ignore_ascii_case("zip")).unwrap_or(false);
-                let out = if zip { std::process::Command::new("ditto").arg("-x").arg("-k").arg(&src).arg(&dest).output() }
-                          else { std::process::Command::new("tar").arg("-xf").arg(&src).arg("-C").arg(&dest).output() }.map_err(|e| e.to_string())?;
-                if !out.status.success() {
+                let res = if zip {
+                    let out = std::process::Command::new("ditto").arg("-x").arg("-k").arg(&src).arg(&dest).output().map_err(|e| e.to_string())?;
+                    if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }
+                } else { unpack_archive(&src, &dest) };
+                if let Err(e) = res {
                     let _ = std::fs::remove_dir_all(&dest);
-                    return Err(format!("архив не распаковался: {}", String::from_utf8_lossy(&out.stderr).trim()));
+                    return Err(format!("архив не распаковался: {e}"));
                 }
             }
             let app = find_app(&dest).ok_or("В архиве не нашлось программы для Mac (.app).")?;
