@@ -5,7 +5,7 @@
 One command checks the web version before each release:
 
 ```
-cd ~/Projects/emulate-everything-site/tests && ./run.sh
+cd ~/Projects/emulate-everything-app/code/tests && ./run.sh
 ```
 
 The first run installs the checking tool (Playwright with Chrome and WebKit, about 250 MB) — once. Nothing opens on screen; a run takes about a minute. Nothing goes to the internet: the site is served locally and every outside request is blocked.
@@ -39,7 +39,7 @@ All of it runs twice: in **Chrome** and in **WebKit** (the engine of Safari and 
 Одна команда проверяет веб-версию перед каждым выпуском:
 
 ```
-cd ~/Projects/emulate-everything-site/tests && ./run.sh
+cd ~/Projects/emulate-everything-app/code/tests && ./run.sh
 ```
 
 Первый запуск ставит инструмент проверки (Playwright с Chrome и WebKit, около 250 МБ)&nbsp;— один раз. На&nbsp;экране ничего не&nbsp;открывается, проверка идёт около минуты. В&nbsp;интернет ничего не&nbsp;уходит: сайт отдаётся локально, любые внешние запросы закрыты.

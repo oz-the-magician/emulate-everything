@@ -1,6 +1,6 @@
 #!/bin/bash
 # Emulate Everything — automatic checks.
-#   cd ~/Projects/emulate-everything-site/tests && ./run.sh
+#   cd ~/Projects/emulate-everything-app/code/tests && ./run.sh
 # The first run installs the checking tool (Playwright with Chrome and WebKit, ~250 MB) — only once.
 # Options: ./run.sh --chromium   or   ./run.sh --webkit   (one browser),   ./run.sh --no-shots   (no screenshots),
 #          ./run.sh --get-webkit   (try downloading WebKit again after a failed download)
